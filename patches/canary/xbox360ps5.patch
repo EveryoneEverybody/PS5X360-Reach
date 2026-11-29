@@ -4189,10 +4189,46 @@ index 9b908fad5..fa4bf9d33 100644
                std::this_thread::yield();
              }
 diff --git a/src/xenia/kernel/xam/xam_module.cc b/src/xenia/kernel/xam/xam_module.cc
-index 9bc309756..58448d43a 100644
+index 9bc309756..75c1b8a04 100644
 --- a/src/xenia/kernel/xam/xam_module.cc
 +++ b/src/xenia/kernel/xam/xam_module.cc
-@@ -120,7 +120,24 @@ void XamModule::SaveLoaderData() {
+@@ -62,8 +62,20 @@ void XamModule::RegisterExportTable(xe::cpu::ExportResolver* export_resolver) {
+ 
+ XamModule::~XamModule() {}
+ 
++// Xbox360PS5: launch handoff belongs to this emulator instance's writable
++// storage, not a particular installed application identity.
++static std::filesystem::path LoaderDataPath(const Emulator& emulator) {
++#if XE_PLATFORM_PS5
++  return emulator.storage_root() / kXamModuleLoaderDataFileName;
++#else
++  (void)emulator;
++  return kXamModuleLoaderDataFileName;
++#endif
++}
++
+ void XamModule::LoadLoaderData() {
+-  FILE* file = xe::filesystem::OpenFile(kXamModuleLoaderDataFileName, "rb");
++  const auto path = LoaderDataPath(*emulator_);
++  FILE* file = xe::filesystem::OpenFile(path, "rb");
+ 
+   if (!file) {
+     loader_data_.launch_data.clear();
+@@ -95,11 +107,11 @@ void XamModule::LoadLoaderData() {
+ 
+   fclose(file);
+   // We read launch data. Let's remove it till next request.
+-  std::filesystem::remove(kXamModuleLoaderDataFileName);
++  std::filesystem::remove(path);
+ }
+ 
+ void XamModule::SaveLoaderData() {
+-  FILE* file = xe::filesystem::OpenFile(kXamModuleLoaderDataFileName, "wb");
++  FILE* file = xe::filesystem::OpenFile(LoaderDataPath(*emulator_), "wb");
+ 
+   if (!file) {
+     return;
+@@ -120,7 +132,24 @@ void XamModule::SaveLoaderData() {
  
    if (host_path.extension() == ".xex") {
      host_path.remove_filename();
@@ -4219,7 +4255,7 @@ index 9bc309756..58448d43a 100644
    }
  
 diff --git a/src/xenia/kernel/xam/xam_module.h b/src/xenia/kernel/xam/xam_module.h
-index ec3bc8e87..51dc0a9ef 100644
+index ec3bc8e87..71117b5d8 100644
 --- a/src/xenia/kernel/xam/xam_module.h
 +++ b/src/xenia/kernel/xam/xam_module.h
 @@ -10,6 +10,8 @@
@@ -4231,23 +4267,7 @@ index ec3bc8e87..51dc0a9ef 100644
  #include <string>
  
  #include "xenia/cpu/export_resolver.h"
-@@ -20,8 +22,15 @@ namespace xe {
- namespace kernel {
- namespace xam {
- 
-+// Xbox360PS5: the title's working folder is not writable on the PS5, so the
-+// request to start another executable was lost with the restart.
-+#if XE_PLATFORM_PS5
-+static constexpr std::string_view kXamModuleLoaderDataFileName =
-+    "/download0/xbox360ps5/launch_data.bin";
-+#else
- static constexpr std::string_view kXamModuleLoaderDataFileName =
-     "launch_data.bin";
-+#endif
- 
- class XamModule : public KernelModule {
-  public:
-@@ -42,6 +51,11 @@ class XamModule : public KernelModule {
+@@ -42,6 +44,11 @@ class XamModule : public KernelModule {
    void LoadLoaderData();
    void SaveLoaderData();
  

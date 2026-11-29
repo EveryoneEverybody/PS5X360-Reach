@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The title's entry point on the Xenia Canary core: Canary's emulator with the
 // console's video output (KHR_display), pad, audio port and the launcher.
+#include "xbox360ps5/application_identity.hpp"
 #include "xenia/emulator.h"
 #include "xenia/base/logging.h"
 #include "xenia/gpu/vulkan/vulkan_graphics_system.h"
@@ -580,7 +581,7 @@ void MeasurePerformance(xe::Emulator& emulator, float fps) {
   xe::FlushLog();
 }
 // The profile the user chose in the launcher, kept between runs.
-const char kProfileFile[] = "/download0/xbox360ps5/profile.txt";
+const char kProfileFile[] = XBOX360PS5_STORAGE_ROOT "/profile.txt";
 uint64_t SavedProfile() {
   std::ifstream file(kProfileFile);
   std::string text;
@@ -766,13 +767,13 @@ class ConsoleLogSink final : public xe::LogSink {
   std::atomic<int> lines_{0};
 };
 int main(int argc, char** argv) {
-  const std::filesystem::path storage = "/download0/xbox360ps5";
+  const std::filesystem::path storage = XBOX360PS5_STORAGE_ROOT;
   std::error_code error;
   std::filesystem::create_directories(storage, error);
   if (error) { std::fprintf(stderr, "Writable storage unavailable: %s\n", error.message().c_str()); return 1; }
   std::error_code boot_log_error;
   std::filesystem::create_directories("/app0/logs", boot_log_error);
-  xbox360ps5::InstallCrashReport(boot_log_error ? "/download0/xbox360ps5/boot.log" : "/app0/logs/boot.log");
+  xbox360ps5::InstallCrashReport(boot_log_error ? XBOX360PS5_STORAGE_ROOT "/boot.log" : "/app0/logs/boot.log");
   using xbox360ps5::Stage;
   Stage("BOOT main entered");
   {
@@ -801,9 +802,9 @@ int main(int argc, char** argv) {
   }
   Stage("BOOT version " XBOX360PS5_VERSION);
   // Relative paths must resolve to "no such file" rather than a sandbox error.
-  if (chdir("/download0/xbox360ps5")) Stage("BOOT chdir refused");
+  if (chdir(XBOX360PS5_STORAGE_ROOT)) Stage("BOOT chdir refused");
   xbox360ps5::ReportPlatformMemory();
-  Stage(xbox360ps5::StartNetLog(9100) ? "BOOT log stream on TCP 9100" : "BOOT log stream unavailable");
+  Stage(xbox360ps5::StartNetLog(XBOX360PS5_NET_LOG_PORT) ? "BOOT log stream on TCP " XBOX360PS5_NET_LOG_PORT_TEXT : "BOOT log stream unavailable");
   // The general options: what the launcher shows, changes and saves.
   xbox360ps5::Settings global;
   global.Load();
@@ -874,7 +875,7 @@ int main(int argc, char** argv) {
   bool log_ready = false;
   // Prefer the visible installation folder. Some title mounts deny writes
   // outside download0, so preserve logging even in those environments.
-  for (const auto& candidate : {std::filesystem::path("/data/homebrew/PPSA50011/logs"),
+  for (const auto& candidate : {std::filesystem::path(XBOX360PS5_INSTALL_ROOT "/logs"),
                                 std::filesystem::path("/app0/logs"), storage / "LOGS"}) {
     if (game_log->session.Begin(candidate, "Launcher", "", "library", XBOX360PS5_VERSION)) {
       log_root = candidate;
@@ -899,7 +900,7 @@ int main(int argc, char** argv) {
   if (global.web_page && log_ready)
     XELOGW("Web settings: {}", xbox360ps5::StartWebSettings(log_root) ? "page server started" : "the page server could not start");
   if (log_ready && log_root == storage / "LOGS")
-    XELOGW("Installation folder is not writable; desktop log downloader exports sessions to /data/homebrew/PPSA50011/logs");
+    XELOGW("Installation folder is not writable; desktop log downloader exports sessions to " XBOX360PS5_INSTALL_ROOT "/logs");
   std::filesystem::path game;
   if (argc > 1 && argv[1]) game = argv[1];
   else {
@@ -996,7 +997,7 @@ int main(int argc, char** argv) {
     }
     Stage("BOOT emulator constructor");
     Stage("BOOT preparing homebrew saves (original content retained)");
-    auto saves = xbox360ps5::PrepareSaveStorage(storage / "content", "/data/homebrew/PPSA50011/saves");
+    auto saves = xbox360ps5::PrepareSaveStorage(storage / "content", XBOX360PS5_INSTALL_ROOT "/saves");
     if (saves.root == storage / "content") {
       XELOGW("Saves: {}; trying installation mount /app0/saves", saves.notice);
       saves = xbox360ps5::PrepareSaveStorage(storage / "content", "/app0/saves");

@@ -3,6 +3,7 @@
 // game cases in a cover flow (after the Aurora dashboard of the Xbox 360), a
 // sheet with a game's details and patches, and a settings sheet.
 #pragma once
+#include "xbox360ps5/application_identity.hpp"
 #include "third_party/imgui/imgui.h"
 #include "xbox360ps5/covers.hpp"
 #include "xbox360ps5/game_paths.hpp"
@@ -236,7 +237,7 @@ class Launcher {
   void DrawSavesSheet(Canvas& c);
   void RefreshSaves();
   int save_row_ = 0;
-  std::filesystem::path save_root_ = "/download0/xbox360ps5/content";
+  std::filesystem::path save_root_ = XBOX360PS5_STORAGE_ROOT "/content";
   std::vector<std::string> save_titles_;
   void DrawProfilesSheet(Canvas& c);
   void DrawNameSheet(Canvas& c);

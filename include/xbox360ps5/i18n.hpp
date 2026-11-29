@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "xbox360ps5/application_identity.hpp"
 #include <atomic>
 #include <cstring>
 namespace xbox360ps5 {
@@ -202,7 +203,7 @@ inline const char* Tr(const char* key) {
     {"Disponível", "Available", "Disponible"},
     {"Desconectada ou indisponível", "Disconnected or unavailable", "Desconectada o no disponible"},
     {"Nenhuma pasta configurada.", "No folders configured.", "No hay carpetas configuradas."},
-    {"Remover um local não apaga os jogos. Logs: /download0/xbox360ps5/LOGS", "Removing a location does not delete games. Logs: /download0/xbox360ps5/LOGS", "Quitar una ubicación no elimina juegos. Logs: /download0/xbox360ps5/LOGS"},
+    {"Remover um local não apaga os jogos. Logs: " XBOX360PS5_STORAGE_ROOT "/LOGS", "Removing a location does not delete games. Logs: " XBOX360PS5_STORAGE_ROOT "/LOGS", "Quitar una ubicación no elimina juegos. Logs: " XBOX360PS5_STORAGE_ROOT "/LOGS"},
     {"Adicionar", "Add", "Añadir"},
     {"Remover", "Remove", "Quitar"},
     {"Voltar", "Back", "Volver"},
@@ -297,7 +298,7 @@ inline const char* Tr(const char* key) {
     {"Abra este jogo uma vez: o emulador identifica o título e os patches dele passam a aparecer aqui.", "Launch this game once to identify its title and show its patches here.", "Inicia este juego una vez para identificar el título y mostrar sus parches aquí."},
     {"Há patches para este jogo, mas feitos para outra versão do executável. Não são aplicados.", "Available patches target a different executable version and will not be applied.", "Los parches disponibles son para otra versión del ejecutable y no se aplicarán."},
     {"Nenhum patch para este jogo na pasta de patches.", "No patches for this game in the patches folder.", "No hay parches para este juego en la carpeta de parches."},
-    {"Arquivos .patch.toml (formato do Xenia Canary) ficam em /data/homebrew/PPSA50011/assets/patches/.", "Place .patch.toml files (Xenia Canary format) in /data/homebrew/PPSA50011/assets/patches/.", "Coloca los archivos .patch.toml (formato Xenia Canary) en /data/homebrew/PPSA50011/assets/patches/."},
+    {"Arquivos .patch.toml (formato do Xenia Canary) ficam em " XBOX360PS5_INSTALL_ROOT "/assets/patches/.", "Place .patch.toml files (Xenia Canary format) in " XBOX360PS5_INSTALL_ROOT "/assets/patches/.", "Coloca los archivos .patch.toml (formato Xenia Canary) en " XBOX360PS5_INSTALL_ROOT "/assets/patches/."},
     {"%d de %d", "%d of %d", "%d de %d"},
     {"%d de %d patches ligados", "%d of %d patches enabled", "%d de %d parches activados"},
     {"Sem descrição.", "No description.", "Sin descripción."},

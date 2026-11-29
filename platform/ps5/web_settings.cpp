@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/web_settings.hpp"
 #include "xbox360ps5/motion_input.hpp"
 #include <algorithm>
@@ -502,7 +503,7 @@ bool StartWebSettings(const fs::path& logs) {
   const int yes = 1;
   setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
   bool bound = false;
-  for (unsigned short candidate = 8360; candidate < 8368 && !bound; ++candidate) {
+  for (unsigned short candidate = XBOX360PS5_WEB_PORT_BASE; candidate < XBOX360PS5_WEB_PORT_BASE + 8 && !bound; ++candidate) {
     sockaddr_in local{};
     local.sin_family = AF_INET;
     local.sin_addr.s_addr = htonl(INADDR_ANY);

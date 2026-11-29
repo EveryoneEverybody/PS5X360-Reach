@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/i18n.hpp"
 #include "xbox360ps5/build_version.hpp"
 #include "xbox360ps5/cover_geometry.hpp"
@@ -69,7 +70,7 @@ extern "C" int sceSystemServiceParamGetInt(int parameter_id, int* value);
 namespace xbox360ps5 {
 namespace {
 namespace fs = std::filesystem;
-const fs::path kStorage = "/download0/xbox360ps5";
+const fs::path kStorage = XBOX360PS5_STORAGE_ROOT;
 const char* const kFont = "/app0/assets/fonts/NotoSans-Regular.ttf";
 const char* const kHeadingFont = "/app0/assets/fonts/NotoSans-SemiBold.ttf";
 
@@ -1573,7 +1574,7 @@ void Launcher::DrawShelf(Canvas& c) {
   if (games_.empty()) {
     c.Text(Tr("Sua prateleira está vazia"), 960, 380, 48, kText, 1.0f, 1);
     c.Text(Tr("Copie cada jogo por FTP para uma pasta em"), 960, 470, 24, kMuted, 1.0f, 1);
-    c.Text("/data/homebrew/PPSA50011/assets/roms/", 960, 510, 28, kAccent, 1.0f, 1);
+    c.Text(XBOX360PS5_INSTALL_ROOT "/assets/roms/", 960, 510, 28, kAccent, 1.0f, 1);
     c.Text(Tr("Vale pasta extraída (com default.xex), imagem .iso ou pacote GOD/STFS."), 960, 570, 24, kMuted, 1.0f, 1);
     c.Text(Tr("O jogo aparece aqui sozinho alguns segundos depois do fim da cópia."), 960, 610, 24, kMuted, 1.0f, 1);
   } else if (!count) {
@@ -1701,7 +1702,7 @@ void Launcher::DrawGameSheet(Canvas& c) {
         : other_version_ ? Tr("Há patches para este jogo, mas feitos para outra versão do executável. Não são aplicados.")
                          : Tr("Nenhum patch para este jogo na pasta de patches.");
     c.Wrapped(reason, x + 56, 340, 24, kMuted, 740);
-    c.Wrapped(Tr("Arquivos .patch.toml (formato do Xenia Canary) ficam em /data/homebrew/PPSA50011/assets/patches/."),
+    c.Wrapped(Tr("Arquivos .patch.toml (formato do Xenia Canary) ficam em " XBOX360PS5_INSTALL_ROOT "/assets/patches/."),
               x + 56, 440, 20, kFaint, 740);
   } else {
     const int shown = 6;
@@ -2116,7 +2117,7 @@ void Launcher::DrawPaths(Canvas& c) {
   }
   if (!count) c.Text(Tr("Nenhuma pasta configurada."), x + 56, 240, 24, kMuted);
   if (!path_error_.empty()) c.Wrapped(path_error_, x + 56, 868, 20, kWarning, 750);
-  c.Wrapped(Tr("Remover um local não apaga os jogos. Logs: /download0/xbox360ps5/LOGS"), x + 56, 920, 20, kMuted, 750);
+  c.Wrapped(Tr("Remover um local não apaga os jogos. Logs: " XBOX360PS5_STORAGE_ROOT "/LOGS"), x + 56, 920, 20, kMuted, 750);
   float hint = c.Hint('s', Tr("Adicionar"), x + 56, 1004);
   hint = c.Hint('t', Tr("Remover"), hint, 1004);
   c.Hint('o', Tr("Voltar"), hint, 1004);

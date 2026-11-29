@@ -2,6 +2,7 @@
 // Boot breadcrumbs and a fatal-signal report for the native title. The handler
 // uses only system calls and static buffers. Code addresses are printed as
 // eboot+offset, which is the address in the build's llvm-pie.elf.
+#include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/crash_report.hpp"
 #include <cstring>
 #include <atomic>
@@ -276,7 +277,7 @@ void ProbeThread(void* thread, const char* name) {
 }
 void InstallCrashReport(const char* path) {
   report_file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-  if (report_file < 0) report_file = open("/download0/xbox360ps5/boot.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+  if (report_file < 0) report_file = open(XBOX360PS5_STORAGE_ROOT "/boot.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
   (void)!pipe(probe_pipe);
   struct sigaction action{};
   action.sa_sigaction = Handle;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/title_switch.hpp"
 #include "xenia/base/logging.h"
 #include "xenia/base/platform.h"
@@ -19,7 +20,7 @@ fs::path launched_game;
 std::string module_override;
 fs::path PendingFile() {
 #if XE_PLATFORM_PS5
-  return "/download0/xbox360ps5/next-title.txt";
+  return XBOX360PS5_STORAGE_ROOT "/next-title.txt";
 #else
   return fs::temp_directory_path() / "xbox360ps5-next-title.txt";
 #endif
@@ -79,9 +80,9 @@ std::string TakeModuleOverride() { return std::exchange(module_override, std::st
 
 void LoadGameConfigs(const std::string& title_id) {
 #if XE_PLATFORM_PS5
-  const fs::path folders[] = {"/app0/assets/game-configs", "/download0/xbox360ps5/game-configs"};
+  const fs::path folders[] = {"/app0/assets/game-configs", XBOX360PS5_STORAGE_ROOT "/game-configs"};
 #else
-  const fs::path folders[] = {"dist/PPSA50011/assets/game-configs"};
+  const fs::path folders[] = {"dist/" XBOX360PS5_TITLE_ID "/assets/game-configs"};
 #endif
   for (const auto& folder : folders) {
     const fs::path file = folder / (title_id + ".config.toml");

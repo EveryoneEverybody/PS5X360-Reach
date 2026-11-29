@@ -12,7 +12,16 @@ cd "$root"
 reference="$root/.deps/references/PS5_Vulkan"
 sdk="$reference/.deps/native/ps5-payload-sdk"
 build="$root/build/canary-ps5"
-work="${XBOX360PS5_OUTPUT_DIR:-$root/build/canary-game}"
+reach_title="${XBOX360PS5_REACH_TEST_TITLE:-OFF}"
+case "$reach_title" in
+  ON) title_id=PPSA50012; default_work="$root/build/canary-game-reach" ;;
+  OFF) title_id=PPSA50011; default_work="$root/build/canary-game" ;;
+  *) echo "XBOX360PS5_REACH_TEST_TITLE must be ON or OFF" >&2; exit 2 ;;
+esac
+work="${XBOX360PS5_OUTPUT_DIR:-$default_work}"
+if [[ "$reach_title" == ON && $(realpath -m "$work") == $(realpath -m "$root/build/canary-game") ]]; then
+  echo "Refusing to replace the original native baseline" >&2; exit 2
+fi
 mkdir -p "$work/obj" "$work/host" build/radv-stubs
 
 # Import metadata for the console's own graphics modules (never shipped).
@@ -26,10 +35,12 @@ done
 # Explicit defaults keep an experimental configure from leaking into the next
 # normal build. Separate output directories preserve release executables.
 if [[ ! -f "$build/build.ninja" ]] || \
+   ! grep -Fqx "XBOX360PS5_REACH_TEST_TITLE:BOOL=$reach_title" "$build/CMakeCache.txt" || \
    ! grep -Fqx "XBOX360PS5_EXPERIMENTAL_DIAGNOSTICS:BOOL=${XBOX360PS5_EXPERIMENTAL_DIAGNOSTICS:-OFF}" "$build/CMakeCache.txt" || \
    ! grep -Fqx "XBOX360PS5_VERSION_OVERRIDE:STRING=${XBOX360PS5_VERSION_OVERRIDE:-}" "$build/CMakeCache.txt"; then
   cmake -S canary -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$PS5_PAYLOAD_SDK/toolchain/prospero.cmake" \
+    -DXBOX360PS5_REACH_TEST_TITLE="$reach_title" \
     -DXBOX360PS5_EXPERIMENTAL_DIAGNOSTICS="${XBOX360PS5_EXPERIMENTAL_DIAGNOSTICS:-OFF}" \
     -DXBOX360PS5_VERSION_OVERRIDE="${XBOX360PS5_VERSION_OVERRIDE:-}"
 fi
@@ -88,5 +99,5 @@ tool="$work/host/ps5-native-tool"
 python3 build/native-runtime-stage/tools/verify-image.py "$work/llvm-pie.elf" "$work/eboot.elf"
 "$tool" self --sign --in "$work/eboot.elf" --out "$work/eboot.bin" --magic 0x1D3D154F
 ls -la "$work/eboot.bin"
-mkdir -p "$root/dist/PPSA50011/assets/fonts"
-cp "$root/assets/fonts/"* "$root/dist/PPSA50011/assets/fonts/"
+mkdir -p "$root/dist/$title_id/assets/fonts"
+cp "$root/assets/fonts/"* "$root/dist/$title_id/assets/fonts/"

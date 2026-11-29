@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/autotest.hpp"
 #include "xbox360ps5/crash_report.hpp"
 #include "xenia/base/logging.h"
@@ -12,7 +13,7 @@
 namespace xbox360ps5 {
 namespace {
 const char* const kRequest = "/app0/assets/autotest.txt";
-const char* const kState = "/download0/xbox360ps5/autotest-state.txt";
+const char* const kState = XBOX360PS5_STORAGE_ROOT "/autotest-state.txt";
 void Collect(void* context, void* data, int size) {
   auto* bytes = static_cast<std::vector<uint8_t>*>(context);
   bytes->insert(bytes->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
