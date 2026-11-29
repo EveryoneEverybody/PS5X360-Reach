@@ -1558,7 +1558,7 @@ index 0796b5380..2fb69e5fe 100644
  InfoCacheFlags* XexModule::GetInstructionAddressFlags(uint32_t guest_addr) {
    if (guest_addr < low_address_ || guest_addr > high_address_) {
 diff --git a/src/xenia/emulator.cc b/src/xenia/emulator.cc
-index eadd15ccf..770578fab 100644
+index eadd15ccf..681d983a3 100644
 --- a/src/xenia/emulator.cc
 +++ b/src/xenia/emulator.cc
 @@ -11,6 +11,26 @@
@@ -1588,7 +1588,56 @@ index eadd15ccf..770578fab 100644
  #include "config.h"
  #include "third_party/fmt/include/fmt/format.h"
  #include "third_party/tabulate/single_include/tabulate/tabulate.hpp"
-@@ -447,8 +467,15 @@ void Emulator::SetPersistentEmulatorFlags(uint64_t new_flags) {
+@@ -46,6 +66,7 @@
+ #include "xenia/kernel/xam/xam_module.h"
+ #include "xenia/kernel/xam/xdbf/spa_info.h"
+ #include "xenia/kernel/xbdm/xbdm_module.h"
++#include "xenia/kernel/xbdm/xbdm_misc.h"
+ #include "xenia/kernel/xboxkrnl/xboxkrnl_module.h"
+ #include "xenia/memory.h"
+ #include "xenia/ui/file_picker.h"
+@@ -94,6 +115,8 @@ DEFINE_int32(priority_class, 0,
+              "General");
+ 
+ DECLARE_int32(console_type);
++DECLARE_bool(force_mount_devkit);
++DEFINE_bool(mount_memory_unit, false, "Enable memory unit (MU) mount", "Storage");
+ 
+ namespace xe {
+ using namespace xe::literals;
+@@ -306,6 +329,31 @@ X_STATUS Emulator::Setup(
+   // Bring up the virtual filesystem used by the kernel.
+   file_system_ = std::make_unique<xe::vfs::VirtualFileSystem>();
+ 
++  // Both the native title and the headless runner use this core setup, not
++  // the desktop UI's mount code. Mount explicitly requested storage here.
++  if (cvars::force_mount_devkit &&
++      !kernel::xbdm::MountDevkitDrive(*this)) {
++    XELOGE("Forced DEVKIT mount failed");
++    return X_STATUS_UNSUCCESSFUL;
++  }
++  if (cvars::mount_memory_unit) {
++    const auto root = storage_root_ / "MU";
++    std::error_code error;
++    std::filesystem::create_directories(root, error);
++    if (error || !std::filesystem::is_directory(root, error) || error) {
++      XELOGE("MU storage unavailable: {}", root.string());
++      return X_STATUS_UNSUCCESSFUL;
++    }
++    auto device = std::make_unique<vfs::HostPathDevice>("\\MU", root, false);
++    if (!device->Initialize() || !file_system_->RegisterDevice(std::move(device)) ||
++        !file_system_->RegisterSymbolicLink("MU:", "\\MU") ||
++        !file_system_->ResolvePath("MU:")) {
++      XELOGE("MU storage registration failed");
++      return X_STATUS_UNSUCCESSFUL;
++    }
++    XELOGI("MU storage: {}", root.string());
++  }
++
+   patcher_ = std::make_unique<xe::patcher::Patcher>(storage_root_);
+ 
+   XELOGI("{}: Initializing Kernel...", __func__);
+@@ -447,8 +495,15 @@ void Emulator::SetPersistentEmulatorFlags(uint64_t new_flags) {
  
  X_STATUS Emulator::MountPath(const std::filesystem::path& path,
                               const std::string_view mount_path) {
@@ -1605,7 +1654,7 @@ index eadd15ccf..770578fab 100644
      XELOGE(
          "Unable to mount the selected file, it is an unsupported format or "
          "corrupted.");
-@@ -456,6 +483,7 @@ X_STATUS Emulator::MountPath(const std::filesystem::path& path,
+@@ -456,6 +511,7 @@ X_STATUS Emulator::MountPath(const std::filesystem::path& path,
    }
  
    const std::string mpath = std::string(device->mount_path());
@@ -1613,7 +1662,7 @@ index eadd15ccf..770578fab 100644
  
    if (!file_system_->RegisterDevice(std::move(device))) {
      XELOGE("Unable to register the input file to {}.", mount_path);
-@@ -475,27 +503,30 @@ X_STATUS Emulator::MountPath(const std::filesystem::path& path,
+@@ -475,27 +531,30 @@ X_STATUS Emulator::MountPath(const std::filesystem::path& path,
  
  Emulator::FileSignatureType Emulator::GetFileSignature(
      const std::filesystem::path& path) {
@@ -1650,7 +1699,7 @@ index eadd15ccf..770578fab 100644
    switch (magic_value) {
      case xe::cpu::kXEX0Signature:
        return FileSignatureType::XEX0;
-@@ -531,10 +562,10 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
+@@ -531,10 +590,10 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
      return FileSignatureType::EXE;
    }
  
@@ -1665,7 +1714,7 @@ index eadd15ccf..770578fab 100644
  
    magic_value =
        make_fourcc(file_magic[0], file_magic[1], file_magic[2], file_magic[3]);
-@@ -543,13 +574,10 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
+@@ -543,13 +602,10 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
      return FileSignatureType::ZAR;
    }
  
@@ -1683,7 +1732,7 @@ index eadd15ccf..770578fab 100644
      return FileSignatureType::XISO;
    }
  
-@@ -560,6 +588,8 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
+@@ -560,6 +616,8 @@ Emulator::FileSignatureType Emulator::GetFileSignature(
  X_STATUS Emulator::LaunchPath(const std::filesystem::path& path) {
    X_STATUS mount_result = X_STATUS_SUCCESS;
  
@@ -1692,7 +1741,7 @@ index eadd15ccf..770578fab 100644
    switch (GetFileSignature(path)) {
      case FileSignatureType::XEX0:
      case FileSignatureType::XEXQ:
-@@ -1680,8 +1710,10 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1680,8 +1738,10 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
        XELOGI("Title name: {}", title_name_);
  
        // Show achievments data
@@ -1704,7 +1753,7 @@ index eadd15ccf..770578fab 100644
        table.add_row({"ID", "Title", "Description", "Type", "Gamerscore"});
  
        const std::vector<kernel::util::GameInfoDatabase::Achievement>
-@@ -1696,7 +1728,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1696,7 +1756,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
                         fmt::format("{}", entry.gamerscore)});
        }
        XELOGI("\n-------------------- ACHIEVEMENTS --------------------\n{}",
@@ -1713,7 +1762,7 @@ index eadd15ccf..770578fab 100644
  
        const std::vector<kernel::util::GameInfoDatabase::Property>
            properties_list = game_info_database_->GetProperties();
-@@ -1706,7 +1738,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1706,7 +1766,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
            properties_list | std::views::take(150);
  
        table = tabulate::Table();
@@ -1722,7 +1771,7 @@ index eadd15ccf..770578fab 100644
        table.add_row({"ID", "Name", "Matchmaking", "Data Size"});
  
        for (const kernel::util::GameInfoDatabase::Property& entry :
-@@ -1728,13 +1760,13 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1728,13 +1788,13 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
        }
  
        XELOGI("\n-------------------- PROPERTIES --------------------{}\n{}",
@@ -1738,7 +1787,7 @@ index eadd15ccf..770578fab 100644
        table.add_row(
            {"ID", "Name", "Matchmaking", "Default Value", "Max Value"});
  
-@@ -1749,7 +1781,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1749,7 +1809,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
                         fmt::format("{}", entry.max_value)});
        }
        XELOGI("\n-------------------- CONTEXTS --------------------\n{}",
@@ -1747,7 +1796,7 @@ index eadd15ccf..770578fab 100644
  
        const std::vector<kernel::util::GameInfoDatabase::StatsView> stats_views =
            game_info_database_->GetStatsViews();
-@@ -1758,7 +1790,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1758,7 +1818,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
        const auto stats_views_limit = stats_views | std::views::take(100);
  
        table = tabulate::Table();
@@ -1756,7 +1805,7 @@ index eadd15ccf..770578fab 100644
        table.add_row({"ID", "View Type", "Name", "Skilled", "Arbitrated",
                       "Hidden", "Team View", "Online Only"});
  
-@@ -1785,13 +1817,13 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1785,13 +1845,13 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
              "\nViews: {}/{}", stats_views_limit.size(), stats_views.size());
        }
        XELOGI("\n-------------------- STATS VIEWS --------------------{}\n{}",
@@ -1772,7 +1821,7 @@ index eadd15ccf..770578fab 100644
        table.add_row({"Context Value", "Contexts Count", "Properties Count"});
  
        for (const kernel::util::GameInfoDatabase::PresenceMode& entry :
-@@ -1802,7 +1834,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
+@@ -1802,7 +1862,7 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
               fmt::format("{}", entry.property_bag.properties.size())});
        }
        XELOGI("\n-------------------- PRESENCE MODES --------------------\n{}",
@@ -7787,3 +7836,176 @@ diff --git a/src/xenia/kernel/xam/profile_manager.h b/src/xenia/kernel/xam/profi
  
    bool MountProfile(const uint64_t xuid, std::string mount_path = "");
    bool DismountProfile(const uint64_t xuid);
+diff --git a/src/xenia/kernel/xbdm/xbdm_misc.cc b/src/xenia/kernel/xbdm/xbdm_misc.cc
+index df06d3058..e4acd15bf 100644
+--- a/src/xenia/kernel/xbdm/xbdm_misc.cc
++++ b/src/xenia/kernel/xbdm/xbdm_misc.cc
+@@ -9,6 +9,7 @@
+ 
+ #include "xenia/kernel/xbdm/xbdm_misc.h"
+ #include "xenia/base/logging.h"
++#include "xenia/emulator.h"
+ #include "xenia/base/string_util.h"
+ #include "xenia/kernel/kernel_state.h"
+ #include "xenia/kernel/util/shim_utils.h"
+@@ -16,6 +17,7 @@
+ #include "xenia/kernel/xboxkrnl/xboxkrnl_memory.h"
+ #include "xenia/kernel/xthread.h"
+ #include "xenia/vfs/devices/host_path_device.h"
++#include "xenia/vfs/devices/host_path_entry.h"
+ #include "xenia/xbox.h"
+ 
+ DECLARE_bool(debug);
+@@ -148,29 +150,60 @@ dword_result_t DmCloseLoadedModules_entry(lpdword_t walk_modules_ptr) {
+ }
+ DECLARE_XBDM_EXPORT1(DmCloseLoadedModules, kDebug, kStub);
+ 
+-dword_result_t DmMapDevkitDrive_entry(const ppc_context_t& ctx) {
+-  if (cvars::force_mount_devkit) {
+-    return 0;
+-  }
+-
+-  auto devkit_device =
+-      std::make_unique<xe::vfs::HostPathDevice>("\\DEVKIT", "devkit", false);
+-
+-  auto fs = kernel_state()->file_system();
+-
+-  if (!devkit_device->Initialize()) {
+-    XELOGE("Unable to scan devkit path");
+-    return XBDM_UNSUCCESSFUL;
+-  }
+-
+-  if (!fs->RegisterDevice(std::move(devkit_device))) {
+-    XELOGE("Unable to register devkit path");
+-    return XBDM_UNSUCCESSFUL;
+-  }
++// A successful mapping must actually resolve both guest aliases. Do not
++// report success just because a frontend requested force_mount_devkit.
++bool MountDevkitDrive(Emulator& emulator) {
++  auto lock = xe::global_critical_region::AcquireDirect();
++  auto& fs = *emulator.file_system();
++  const auto root = emulator.storage_root() / "devkit";
++  auto valid = [&]() {
++    std::string devkit, drive;
++    if (!fs.FindSymbolicLink("DEVKIT:", devkit) ||
++        !fs.FindSymbolicLink("e:", drive) ||
++        devkit != "\\DEVKIT" || drive != "\\DEVKIT") {
++      return false;
++    }
++    auto* a = fs.ResolvePath("DEVKIT:");
++    auto* b = fs.ResolvePath("e:");
++    if (!a || a != b || a->is_read_only()) return false;
++    auto* host = dynamic_cast<xe::vfs::HostPathEntry*>(a);
++    if (!host) return false;
++    std::error_code error;
++    return std::filesystem::equivalent(host->host_path(), root, error) &&
++           !error;
++  };
++  if (fs.IsSymbolicLinkRegistered("DEVKIT:") ||
++      fs.IsSymbolicLinkRegistered("e:")) {
++    return valid();
++  }
++  std::error_code error;
++  std::filesystem::create_directories(root, error);
++  if (error || !std::filesystem::is_directory(root, error) || error) {
++    XELOGE("DEVKIT storage unavailable: {}", root.string());
++    return false;
++  }
++  // Do not replace an existing device, or permit a duplicate mount prefix.
++  if (fs.ResolvePath("\\DEVKIT")) return false;
++  auto device = std::make_unique<xe::vfs::HostPathDevice>("\\DEVKIT", root, false);
++  if (!device->Initialize() || !fs.RegisterDevice(std::move(device))) {
++    return false;
++  }
++  if (!fs.RegisterSymbolicLink("DEVKIT:", "\\DEVKIT")) {
++    fs.UnregisterDevice("\\DEVKIT");
++    return false;
++  }
++  if (!fs.RegisterSymbolicLink("e:", "\\DEVKIT") || !valid()) {
++    fs.UnregisterSymbolicLink("e:");
++    fs.UnregisterSymbolicLink("DEVKIT:");
++    fs.UnregisterDevice("\\DEVKIT");
++    return false;
++  }
++  XELOGI("DEVKIT storage: {}", root.string());
++  return true;
++}
+ 
+-  fs->RegisterSymbolicLink("DEVKIT:", "\\DEVKIT");
+-  fs->RegisterSymbolicLink("e:", "\\DEVKIT");
+-  return 0;
++dword_result_t DmMapDevkitDrive_entry(const ppc_context_t& ctx) {
++  return MountDevkitDrive(*kernel_state()->emulator()) ? 0 : XBDM_UNSUCCESSFUL;
+ }
+ DECLARE_XBDM_EXPORT1(DmMapDevkitDrive, kDebug, kImplemented);
+ 
+diff --git a/src/xenia/kernel/xbdm/xbdm_misc.h b/src/xenia/kernel/xbdm/xbdm_misc.h
+index f339e418a..3f98bf833 100644
+--- a/src/xenia/kernel/xbdm/xbdm_misc.h
++++ b/src/xenia/kernel/xbdm/xbdm_misc.h
+@@ -14,9 +14,13 @@
+ #include "xenia/kernel/xam/xam.h"
+ 
+ namespace xe {
++class Emulator;
+ namespace kernel {
+ namespace xbdm {
+ 
++// Shared by forced frontend initialization and the guest mapping export.
++bool MountDevkitDrive(Emulator& emulator);
++
+ // chrispy: no idea what a real valid value is for this
+ static constexpr char DmXboxName[] = "Xbox360Name";
+ 
+diff --git a/src/xenia/app/xenia_main.cc b/src/xenia/app/xenia_main.cc
+index 9777dc6e1..dc0e87524 100644
+--- a/src/xenia/app/xenia_main.cc
++++ b/src/xenia/app/xenia_main.cc
+@@ -111,8 +111,7 @@ DEFINE_bool(mount_scratch, false, "Enable scratch mount", "Storage");
+ DEFINE_bool(mount_cache, true, "Enable cache mount", "Storage");
+ UPDATE_from_bool(mount_cache, 2024, 8, 31, 20, false);
+ 
+-DEFINE_bool(mount_memory_unit, false, "Enable memory unit (MU) mount",
+-            "Storage");
++DECLARE_bool(mount_memory_unit);
+ 
+ DECLARE_bool(force_mount_devkit);
+ 
+@@ -663,37 +662,6 @@ void EmulatorApp::EmulatorThread() {
+     }
+   }
+ 
+-  if (cvars::force_mount_devkit) {
+-    auto devkit_device =
+-        std::make_unique<xe::vfs::HostPathDevice>("\\DEVKIT", "devkit", false);
+-
+-    if (!devkit_device->Initialize()) {
+-      XELOGE("Unable to scan devkit path");
+-    }
+-
+-    if (!fs->RegisterDevice(std::move(devkit_device))) {
+-      XELOGE("Unable to register devkit path");
+-    }
+-
+-    fs->RegisterSymbolicLink("DEVKIT:", "\\DEVKIT");
+-    fs->RegisterSymbolicLink("e:", "\\DEVKIT");
+-  }
+-
+-  if (cvars::mount_memory_unit) {
+-    auto mu_device =
+-        std::make_unique<xe::vfs::HostPathDevice>("\\MU", "MU", false);
+-
+-    if (!mu_device->Initialize()) {
+-      XELOGE("Unable to scan MU path");
+-    }
+-
+-    if (!fs->RegisterDevice(std::move(mu_device))) {
+-      XELOGE("Unable to register MU path");
+-    }
+-
+-    fs->RegisterSymbolicLink("MU:", "\\MU");
+-  }
+-
+   // Set a debug handler.
+   // This will respond to debugging requests so we can open the debug UI.
+   if (cvars::debug) {

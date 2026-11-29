@@ -1,0 +1,15 @@
+# Explicit host research profile for a verified development XEX.
+# Load before Emulator::Setup. Never use as the retail default.
+[Kernel]
+console_type = 0
+
+[Storage]
+force_mount_devkit = true
+mount_memory_unit = true
+
+[General]
+allow_game_relative_writes = false
+
+[GPU]
+readback_resolve = "full"
+occlusion_query = "strict"
