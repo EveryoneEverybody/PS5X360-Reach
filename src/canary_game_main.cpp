@@ -16,6 +16,7 @@
 #include "xenia/base/mutex.h"
 #include "xbox360ps5/thread_place.hpp"
 #include "xbox360ps5/frame_watch.hpp"
+#include "xbox360ps5/perf_report.hpp"
 #include "xbox360ps5/session_log.hpp"
 #include "xbox360ps5/crash_report.hpp"
 #include "xbox360ps5/ui_sounds.hpp"
@@ -1466,6 +1467,10 @@ int main(int argc, char** argv) {
         auto sample_at = std::chrono::steady_clock::now();
         uint64_t sampled_frames = emulator.graphics_system()->command_processor()->refreshed_output_count();
         uint64_t sampled_swaps = emulator.graphics_system()->command_processor()->swap_count();
+        // Discard completed launcher intervals, and report every five seconds
+        // alongside the existing longer summaries.
+        xbox360ps5::perf::Discard();
+        unsigned perf_samples = 0;
         int samples = 0;
         float fps_sum = 0.0f, fps_low = 1e9f, swaps_sum = 0.0f;
         const auto game_started = std::chrono::steady_clock::now();
@@ -1625,6 +1630,10 @@ int main(int argc, char** argv) {
               default: break;
             }
             stalled_notice=frame_watch.Notice(watch_seconds);
+            if (++perf_samples == 5) {
+              xbox360ps5::perf::Report();
+              perf_samples = 0;
+            }
             fps_sum += fps; fps_low = std::min(fps_low, fps);
             const int summary_samples =
 #ifdef XBOX360PS5_EXPERIMENTAL_DIAGNOSTICS

@@ -2834,24 +2834,28 @@ index a76be1ece..599fbba42 100644
        "{} {} {}{}x{}x{} {} {} texture with {} {}packed mip level{}, "
        "base at 0x{:08X} (pitch {}, size 0x{:08X}), mips at 0x{:08X} (size "
 diff --git a/src/xenia/gpu/vulkan/vulkan_command_processor.cc b/src/xenia/gpu/vulkan/vulkan_command_processor.cc
-index 71fb8a828..17e89e18c 100644
+index 71fb8a828..89b5cdb4e 100644
 --- a/src/xenia/gpu/vulkan/vulkan_command_processor.cc
 +++ b/src/xenia/gpu/vulkan/vulkan_command_processor.cc
-@@ -8,7 +8,13 @@
+@@ -8,7 +8,16 @@
   */
  
  #include "xenia/gpu/vulkan/vulkan_command_processor.h"
+-
++#if defined(XBOX360PS5_PERF_TRACE)
++#include "xbox360ps5/perf_trace.hpp"
++#endif
 +#if XE_PLATFORM_PS5
 +#include "xbox360ps5/gpu_diagnostics.hpp"
 +#endif
- 
++
 +#include <utility>
 +#include <cstdlib>
 +#include <cstdio>
  #include <cstdint>
  #include <cstring>
  
-@@ -1472,6 +1478,10 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
+@@ -1472,6 +1481,10 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
    }
  
    // In case the swap command is the only one in the frame.
@@ -2862,7 +2866,7 @@ index 71fb8a828..17e89e18c 100644
    if (!BeginSubmission(true)) {
      return;
    }
-@@ -1488,7 +1498,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
+@@ -1488,7 +1501,7 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
  
    auto aspect = graphics_system_->GetScaledAspectRatio();
  
@@ -2871,17 +2875,20 @@ index 71fb8a828..17e89e18c 100644
        frontbuffer_width_scaled, frontbuffer_height_scaled, aspect.first,
        aspect.second,
        [this, frontbuffer_width_scaled, frontbuffer_height_scaled,
-@@ -1803,6 +1813,9 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
+@@ -1803,6 +1816,12 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr,
  
    // End the frame even if did not present for any reason (the image refresher
    // was not called), to prevent leaking per-frame resources.
 +  if (refreshed_output) {
 +    refreshed_output_count_.fetch_add(1, std::memory_order_relaxed);
++#if defined(XBOX360PS5_PERF_TRACE)
++    xbox360ps5::perf::frames.Record(xbox360ps5::perf::NowUs());
++#endif
 +  }
    EndSubmission(true);
  }
  
-@@ -2393,6 +2406,24 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+@@ -2393,6 +2412,24 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
                                         uint32_t index_count,
                                         IndexBufferInfo* index_buffer_info,
                                         bool major_mode_explicit) {
@@ -2906,7 +2913,7 @@ index 71fb8a828..17e89e18c 100644
  #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
    SCOPE_profile_cpu_f("gpu");
  #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
-@@ -2696,6 +2727,28 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+@@ -2696,6 +2733,28 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
    }
    // If async mode is active, this may be a placeholder pipeline. The real
    // pipeline will be swapped in by the creation thread when ready.
@@ -2935,7 +2942,7 @@ index 71fb8a828..17e89e18c 100644
    // We re-load the handle to pick up any swap that may have happened.
    current_pipeline = pipeline->pipeline.load(std::memory_order_acquire);
  
-@@ -2925,12 +2978,26 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+@@ -2925,12 +2984,26 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
        // it in RequestRange - SharedMemory tracks dirty pages and only uploads
        // what actually changed, making redundant calls cheap under a hoisted
        // lock.
@@ -2963,7 +2970,7 @@ index 71fb8a828..17e89e18c 100644
            XELOGE(
                "Failed to request vertex buffer at 0x{:08X} (size {}) in the "
                "shared memory",
-@@ -2998,6 +3065,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+@@ -2998,6 +3071,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
    }
  
    // Draw.
@@ -2971,7 +2978,7 @@ index 71fb8a828..17e89e18c 100644
    OnVIZSurveyDraw(true);
    if (primitive_processing_result.index_buffer_type ==
            PrimitiveProcessor::ProcessedIndexBufferType::kNone ||
-@@ -3075,6 +3143,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+@@ -3075,6 +3149,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
  
          // Ensure shared memory is ready for transfer.
          shared_memory_->Use(VulkanSharedMemory::Usage::kRead);
@@ -2981,7 +2988,7 @@ index 71fb8a828..17e89e18c 100644
  
          // Copy each memexport range to the readback buffer.
          uint32_t readback_buffer_offset = 0;
-@@ -3131,7 +3202,40 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
+@@ -3131,7 +3208,40 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type,
    return true;
  }
  
@@ -3022,7 +3029,7 @@ index 71fb8a828..17e89e18c 100644
  #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
    SCOPE_profile_cpu_f("gpu");
  #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
-@@ -3146,12 +3250,37 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -3146,12 +3256,37 @@ bool VulkanCommandProcessor::IssueCopy() {
    if (!render_target_cache_->Resolve(*memory_, *shared_memory_, *texture_cache_,
                                       written_address, written_length,
                                       &copy_dest_info, &is_scaled)) {
@@ -3060,7 +3067,7 @@ index 71fb8a828..17e89e18c 100644
      return true;
    }
  
-@@ -3174,6 +3303,19 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -3174,6 +3309,19 @@ bool VulkanCommandProcessor::IssueCopy() {
      }
  
      if (!memory_accessible) {
@@ -3080,7 +3087,7 @@ index 71fb8a828..17e89e18c 100644
        return true;
      }
  
-@@ -3541,6 +3683,15 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -3541,6 +3689,15 @@ bool VulkanCommandProcessor::IssueCopy() {
                                                 &downscale_copy_region);
      } else {
        shared_memory_->Use(VulkanSharedMemory::Usage::kRead);
@@ -3096,7 +3103,7 @@ index 71fb8a828..17e89e18c 100644
  
        VkBufferCopy copy_region = {};
        copy_region.srcOffset = written_address;
-@@ -3578,6 +3729,39 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -3578,6 +3735,39 @@ bool VulkanCommandProcessor::IssueCopy() {
          // Memory accessibility already checked at the start of this function.
          memory::vastcpy(memory_->TranslatePhysical(written_address),
                          static_cast<uint8_t*>(mapped_data), readback_length);
@@ -3136,7 +3143,7 @@ index 71fb8a828..17e89e18c 100644
          dfn.vkUnmapMemory(device, rb.memories[read_index]);
        } else {
          XELOGE(
-@@ -4201,6 +4385,9 @@ void VulkanCommandProcessor::PollCompletedSubmission() {
+@@ -4201,6 +4391,9 @@ void VulkanCommandProcessor::PollCompletedSubmission() {
  
  void VulkanCommandProcessor::CheckSubmissionCompletionAndDeviceLoss(
      uint64_t await_submission) {
@@ -8009,3 +8016,300 @@ index 9777dc6e1..dc0e87524 100644
    // Set a debug handler.
    // This will respond to debugging requests so we can open the debug UI.
    if (cvars::debug) {
+diff --git a/src/xenia/gpu/shader_storage.h b/src/xenia/gpu/shader_storage.h
+index 70c2c91d6..5c9b79dc3 100644
+--- a/src/xenia/gpu/shader_storage.h
++++ b/src/xenia/gpu/shader_storage.h
+@@ -10,6 +10,7 @@
+ #ifndef XENIA_GPU_SHADER_STORAGE_H_
+ #define XENIA_GPU_SHADER_STORAGE_H_
+ 
++#include <chrono>
+ #include <condition_variable>
+ #include <cstdint>
+ #include <cstdio>
+@@ -240,6 +241,24 @@ class ShaderStorageWriter {
+       return false;
+     }
+ 
++    auto fail_storage = [&]() {
++      XELOGE("Unable to prepare persistent shader storage");
++      if (shader_storage_file_) fclose(shader_storage_file_);
++      if (pipeline_storage_file_) fclose(pipeline_storage_file_);
++      shader_storage_file_ = nullptr;
++      pipeline_storage_file_ = nullptr;
++      return false;
++    };
++    auto prepare_append = [](FILE* file, uint64_t valid_bytes) {
++      if (ferror(file)) return false;
++      clearerr(file);
++      return xe::filesystem::TruncateStdioFile(file, valid_bytes) &&
++             xe::filesystem::Seek(file, 0, SEEK_END);
++    };
++    if (!xe::filesystem::Seek(pipeline_storage_file_, 0, SEEK_SET)) {
++      return fail_storage();
++    }
++
+     // Read pipeline descriptions.
+     const uint32_t pipeline_storage_version_swapped =
+         xe::byte_swap(pipeline_config.version);
+@@ -250,9 +269,12 @@ class ShaderStorageWriter {
+         pipeline_header.magic_api == pipeline_config.api_magic &&
+         pipeline_header.version_swapped == pipeline_storage_version_swapped) {
+       // Valid header, read pipeline descriptions.
+-      xe::filesystem::Seek(pipeline_storage_file_, 0, SEEK_END);
++      if (!xe::filesystem::Seek(pipeline_storage_file_, 0, SEEK_END)) {
++        return fail_storage();
++      }
+       int64_t pipeline_storage_told_end =
+           xe::filesystem::Tell(pipeline_storage_file_);
++      if (pipeline_storage_told_end < 0) return fail_storage();
+       size_t pipeline_storage_told_count =
+           size_t(pipeline_storage_told_end >= int64_t(sizeof(pipeline_header))
+                      ? (uint64_t(pipeline_storage_told_end) -
+@@ -260,8 +282,10 @@ class ShaderStorageWriter {
+                            sizeof(TPipelineStoredDescription)
+                      : 0);
+       if (pipeline_storage_told_count) {
+-        xe::filesystem::Seek(pipeline_storage_file_,
+-                             int64_t(sizeof(pipeline_header)), SEEK_SET);
++        if (!xe::filesystem::Seek(pipeline_storage_file_,
++                                  int64_t(sizeof(pipeline_header)), SEEK_SET)) {
++          return fail_storage();
++        }
+         pipeline_descriptions_out.resize(pipeline_storage_told_count);
+         pipeline_descriptions_out.resize(
+             fread(pipeline_descriptions_out.data(),
+@@ -280,19 +304,20 @@ class ShaderStorageWriter {
+         pipeline_descriptions_out.resize(valid_count);
+       }
+       // Truncate to last valid description.
+-      xe::filesystem::TruncateStdioFile(
+-          pipeline_storage_file_,
+-          uint64_t(sizeof(pipeline_header) +
+-                   sizeof(TPipelineStoredDescription) *
+-                       pipeline_descriptions_out.size()));
++      if (!prepare_append(pipeline_storage_file_,
++              uint64_t(sizeof(pipeline_header) +
++                       sizeof(TPipelineStoredDescription) *
++                           pipeline_descriptions_out.size()))) {
++        return fail_storage();
++      }
+     } else {
+       // Write new header.
+-      xe::filesystem::TruncateStdioFile(pipeline_storage_file_, 0);
++      if (!prepare_append(pipeline_storage_file_, 0)) return fail_storage();
+       pipeline_header.magic = kPipelineStorageMagic;
+       pipeline_header.magic_api = pipeline_config.api_magic;
+       pipeline_header.version_swapped = pipeline_storage_version_swapped;
+       if (fwrite(&pipeline_header, sizeof(pipeline_header), 1,
+-                 pipeline_storage_file_) != 1) {
++                 pipeline_storage_file_) != 1 || fflush(pipeline_storage_file_)) {
+         XELOGE("Failed to write pipeline storage header");
+         fclose(pipeline_storage_file_);
+         pipeline_storage_file_ = nullptr;
+@@ -315,6 +340,9 @@ class ShaderStorageWriter {
+       return false;
+     }
+ 
++    if (!xe::filesystem::Seek(shader_storage_file_, 0, SEEK_SET)) {
++      return fail_storage();
++    }
+     // Load shaders from storage.
+     size_t shaders_loaded = 0;
+     ShaderStorageFileHeader shader_header;
+@@ -330,12 +358,13 @@ class ShaderStorageWriter {
+             }
+             return false;
+           });
+-      xe::filesystem::TruncateStdioFile(shader_storage_file_,
+-                                        shader_storage_valid_bytes);
++      if (!prepare_append(shader_storage_file_, shader_storage_valid_bytes)) {
++        return fail_storage();
++      }
+     } else {
+       // Write new header.
+-      xe::filesystem::TruncateStdioFile(shader_storage_file_, 0);
+-      if (!WriteShaderStorageHeader(shader_storage_file_)) {
++      if (!prepare_append(shader_storage_file_, 0)) return fail_storage();
++      if (!WriteShaderStorageHeader(shader_storage_file_) || fflush(shader_storage_file_)) {
+         XELOGE("Failed to write shader storage header");
+         fclose(shader_storage_file_);
+         shader_storage_file_ = nullptr;
+@@ -368,6 +397,7 @@ class ShaderStorageWriter {
+     storage_write_thread_shutdown_ = false;
+     storage_write_thread_ =
+         xe::threading::Thread::Create({}, [this]() { WriteThread(); });
++    if (!storage_write_thread_) return fail_storage();
+     storage_write_thread_->set_name("Shader Storage Writer");
+ 
+     return true;
+@@ -461,35 +491,43 @@ class ShaderStorageWriter {
+     std::vector<uint32_t> ucode_guest_endian;
+     ucode_guest_endian.reserve(0xFFFF);
+ 
+-    bool flush_shaders = false;
+-    bool flush_pipelines = false;
+-
+-    while (true) {
+-      if (flush_shaders) {
+-        flush_shaders = false;
+-        assert_not_null(shader_storage_file_);
+-        fflush(shader_storage_file_);
++    bool dirty_shaders = false;
++    bool dirty_pipelines = false;
++    using Clock = std::chrono::steady_clock;
++    constexpr auto kFlushInterval = std::chrono::milliseconds(250);
++    auto next_flush = Clock::now() + kFlushInterval;
++    auto flush = [&]() {
++      // Persist shader records before the pipeline descriptions referencing them.
++      if (dirty_shaders && fflush(shader_storage_file_)) {
++        XELOGE("Failed to flush persistent shader data");
+       }
+-      if (flush_pipelines) {
+-        flush_pipelines = false;
+-        assert_not_null(pipeline_storage_file_);
+-        fflush(pipeline_storage_file_);
++      if (dirty_pipelines && fflush(pipeline_storage_file_)) {
++        XELOGE("Failed to flush persistent pipeline data");
+       }
+-
++      dirty_shaders = dirty_pipelines = false;
++      next_flush = Clock::now() + kFlushInterval;
++    };
++    while (true) {
+       const Shader* shader = nullptr;
+       TPipelineStoredDescription pipeline_description;
+       bool write_pipeline = false;
++      bool finish = false;
+       {
+         std::unique_lock<std::mutex> lock(storage_write_request_lock_);
+-        if (storage_write_thread_shutdown_) {
+-          return;
++        auto work_ready = [&]() {
++          return storage_write_thread_shutdown_ ||
++                 !storage_write_shader_queue_.empty() ||
++                 !storage_write_pipeline_queue_.empty() ||
++                 storage_write_flush_shaders_ || storage_write_flush_pipelines_;
++        };
++        if (dirty_shaders || dirty_pipelines) {
++          storage_write_request_cond_.wait_until(lock, next_flush, work_ready);
++        } else {
++          storage_write_request_cond_.wait(lock, work_ready);
+         }
+         if (!storage_write_shader_queue_.empty()) {
+           shader = storage_write_shader_queue_.front();
+           storage_write_shader_queue_.pop_front();
+-        } else if (storage_write_flush_shaders_) {
+-          storage_write_flush_shaders_ = false;
+-          flush_shaders = true;
+         }
+         if (!storage_write_pipeline_queue_.empty()) {
+           std::memcpy(&pipeline_description,
+@@ -497,17 +535,16 @@ class ShaderStorageWriter {
+                       sizeof(pipeline_description));
+           storage_write_pipeline_queue_.pop_front();
+           write_pipeline = true;
+-        } else if (storage_write_flush_pipelines_) {
+-          storage_write_flush_pipelines_ = false;
+-          flush_pipelines = true;
+-        }
+-        if (!shader && !write_pipeline && !flush_shaders && !flush_pipelines) {
+-          storage_write_request_cond_.wait(lock);
+-          continue;
+         }
++        dirty_shaders |= storage_write_flush_shaders_;
++        dirty_pipelines |= storage_write_flush_pipelines_;
++        storage_write_flush_shaders_ = false;
++        storage_write_flush_pipelines_ = false;
++        finish = storage_write_thread_shutdown_ && !shader && !write_pipeline;
+       }
+ 
+       if (shader) {
++        dirty_shaders = true;
+         shader_header.ucode_data_hash = shader->ucode_data_hash();
+         shader_header.ucode_dword_count = shader->ucode_dword_count();
+         shader_header.type = shader->type();
+@@ -530,12 +567,19 @@ class ShaderStorageWriter {
+       }
+ 
+       if (write_pipeline) {
++        dirty_pipelines = true;
+         assert_not_null(pipeline_storage_file_);
+         if (fwrite(&pipeline_description, sizeof(pipeline_description), 1,
+                    pipeline_storage_file_) != 1) {
+           XELOGE("Failed to write pipeline description to storage");
+         }
+       }
++      if (finish || ((dirty_shaders || dirty_pipelines) &&
++                     Clock::now() >= next_flush)) {
++        flush();
++      }
++      // Shutdown is a drain request, not permission to discard pending records.
++      if (finish) return;
+     }
+   }
+ 
+diff --git a/src/xenia/vfs/devices/host_path_file.cc b/src/xenia/vfs/devices/host_path_file.cc
+index 48ab1a620..588efd8b5 100644
+--- a/src/xenia/vfs/devices/host_path_file.cc
++++ b/src/xenia/vfs/devices/host_path_file.cc
+@@ -10,6 +10,10 @@
+ #include "xenia/vfs/devices/host_path_file.h"
+ 
+ #include "xenia/vfs/devices/host_path_entry.h"
++#if defined(XBOX360PS5_PERF_TRACE)
++#include "xbox360ps5/perf_trace.hpp"
++#include "xenia/vfs/device.h"
++#endif
+ 
+ namespace xe {
+ namespace vfs {
+@@ -35,8 +39,21 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+     return X_STATUS_ACCESS_DENIED;
+   }
+ 
+-  if (file_handle_->Read(byte_offset, buffer.data(), buffer.size(),
+-                         out_bytes_read)) {
++#if defined(XBOX360PS5_PERF_TRACE)
++  const bool measured = xbox360ps5::perf::IsMap(entry_->name());
++  const auto start = measured ? xbox360ps5::perf::NowUs() : 0;
++#endif
++  const bool ok = file_handle_->Read(byte_offset, buffer.data(), buffer.size(),
++                                    out_bytes_read);
++#if defined(XBOX360PS5_PERF_TRACE)
++  if (measured) {
++    using namespace xbox360ps5::perf;
++    const auto kind = IsCache(entry_->device()->mount_path())
++                          ? IoKind::cache_read : IoKind::source_read;
++    io[static_cast<unsigned>(kind)].Add(ok ? *out_bytes_read : 0, NowUs()-start, ok);
++  }
++#endif
++  if (ok) {
+     return X_STATUS_SUCCESS;
+   } else {
+     return X_STATUS_END_OF_FILE;
+@@ -51,8 +68,21 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer,
+     return X_STATUS_ACCESS_DENIED;
+   }
+ 
+-  if (file_handle_->Write(byte_offset, buffer.data(), buffer.size(),
+-                          out_bytes_written)) {
++#if defined(XBOX360PS5_PERF_TRACE)
++  const bool measured = xbox360ps5::perf::IsMap(entry_->name()) &&
++      xbox360ps5::perf::IsCache(entry_->device()->mount_path());
++  const auto start = measured ? xbox360ps5::perf::NowUs() : 0;
++#endif
++  const bool ok = file_handle_->Write(byte_offset, buffer.data(), buffer.size(),
++                                     out_bytes_written);
++#if defined(XBOX360PS5_PERF_TRACE)
++  if (measured) {
++    using namespace xbox360ps5::perf;
++    io[static_cast<unsigned>(IoKind::cache_write)].Add(
++        ok ? *out_bytes_written : 0, NowUs()-start, ok);
++  }
++#endif
++  if (ok) {
+     return X_STATUS_SUCCESS;
+   } else {
+     return X_STATUS_END_OF_FILE;

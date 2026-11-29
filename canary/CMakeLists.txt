@@ -34,6 +34,10 @@ endif()
 
 add_subdirectory("${XENIA_CANARY}" core EXCLUDE_FROM_ALL)
 target_include_directories(xenia-kernel PRIVATE "${XBOX360PS5_ROOT}/include")
+foreach(perf_target xenia-gpu-vulkan xenia-vfs)
+  target_include_directories(${perf_target} PRIVATE "${XBOX360PS5_ROOT}/include")
+  target_compile_definitions(${perf_target} PRIVATE XBOX360PS5_PERF_TRACE=1)
+endforeach()
 
 set(XBOX360PS5_CANARY_LIBRARIES
   xenia-apu xenia-apu-nop xenia-base xenia-core xenia-cpu xenia-gpu xenia-hid

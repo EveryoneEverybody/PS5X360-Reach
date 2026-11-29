@@ -18,6 +18,8 @@
 #include "xbox360ps5/utility_cache_check.hpp"
 #include "xbox360ps5/module_path_check.hpp"
 #include "xbox360ps5/file_open_check.hpp"
+#include "xbox360ps5/perf_report.hpp"
+#include "xbox360ps5/shader_storage_check.hpp"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
@@ -79,6 +81,10 @@ class HeadlessWindow final : public xe::ui::Window {
 }
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::strcmp(argv[1], "--check-reach-perf") == 0) {
+    xe::InitializeLogging("xbox360ps5-perf-check");
+    return xbox360ps5::CheckReachPerf();
+  }
   if (argc == 2 && std::strcmp(argv[1], "--check-module-paths") == 0) {
     return xbox360ps5::CheckModulePaths();
   }
@@ -397,5 +403,7 @@ int main(int argc, char** argv) {
     if (xbox360ps5::motion::enabled.load()) std::printf("RUNNER MOTION: %s\n", xbox360ps5::motion::Status().c_str());
     std::fflush(stdout);
   }
+  xbox360ps5::perf::Report();
+  xe::FlushLog();
   std::_Exit(0);
 }
