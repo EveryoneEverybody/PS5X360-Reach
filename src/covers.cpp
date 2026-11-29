@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "xbox360ps5/socket_send.hpp"
 #include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/i18n.hpp"
 #include "xbox360ps5/covers.hpp"
@@ -168,7 +169,11 @@ bool HttpGet(const std::string& path, std::vector<uint8_t>& body, std::string& e
   if (stream < 0) { error = Tr("sem conexão com ") + std::string(kHost) + Tr(" (o PS5 está na internet?)"); return false; }
   const std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + kHost +
                               "\r\nUser-Agent: Xbox360PS5\r\nAccept: */*\r\nConnection: close\r\n\r\n";
-  send(stream, request.data(), request.size(), 0);
+  if (!SendSocketAll(stream, request.data(), request.size())) {
+    close(stream);
+    error = Tr("resposta incompleta");
+    return false;
+  }
   std::vector<uint8_t> raw;
   uint8_t block[16384];
   for (ssize_t got; (got = recv(stream, block, sizeof(block), 0)) > 0 && raw.size() < (8u << 20);)

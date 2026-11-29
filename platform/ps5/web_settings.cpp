@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "xbox360ps5/socket_send.hpp"
 #include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/web_settings.hpp"
 #include "xbox360ps5/motion_input.hpp"
@@ -118,13 +119,9 @@ void Send(int client, const char* status, const char* type, const std::string& b
   const int length = std::snprintf(head, sizeof(head),
       "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
       "X-Content-Type-Options: nosniff\r\n%sConnection: close\r\n\r\n", status, type, body.size(), extra);
-  if (send(client, head, size_t(length), 0) < 0) return;
-  size_t sent = 0;
-  while (sent < body.size()) {
-    const ssize_t part = send(client, body.data() + sent, body.size() - sent, 0);
-    if (part <= 0) return;
-    sent += size_t(part);
-  }
+  if (length < 0 || static_cast<size_t>(length) >= sizeof(head)) return;
+  if (!SendSocketAll(client, head, static_cast<size_t>(length))) return;
+  SendSocketAll(client, body.data(), body.size());
 }
 // A header's value, or a parameter of a query or a form.
 std::string Header(const std::string& request, const char* name) {
@@ -267,12 +264,7 @@ std::string Deflated(const std::string& in) {
   return out;
 }
 bool SendAll(int client, const std::string& data) {
-  for (size_t sent = 0; sent < data.size();) {
-    const ssize_t part = send(client, data.data() + sent, data.size() - sent, 0);
-    if (part <= 0) return false;
-    sent += size_t(part);
-  }
-  return true;
+  return SendSocketAll(client, data.data(), data.size());
 }
 // Streams a ZIP of the logs of one game (by the eight digits of its session
 // logs), or of every log when `game` is "all". The boot log goes in every

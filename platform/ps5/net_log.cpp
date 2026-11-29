@@ -3,6 +3,7 @@
 // too small for a kernel-call trace, so the title also serves its log on a TCP
 // port: lines are buffered from the first one and sent to the one client that
 // connects (tools/console.py netlog).
+#include "xbox360ps5/socket_send.hpp"
 #include "xbox360ps5/crash_report.hpp"
 #include <arpa/inet.h>
 #include <cstring>
@@ -20,14 +21,6 @@ std::string pending;
 bool dropped = false;
 int listener = -1;
 
-bool SendAll(int client, const char* data, size_t size) {
-  while (size) {
-    const ssize_t sent = send(client, data, size, 0);
-    if (sent <= 0) return false;
-    data += sent; size -= size_t(sent);
-  }
-  return true;
-}
 void* Serve(void*) {
   for (;;) {
     const int client = accept(listener, nullptr, nullptr);
@@ -39,7 +32,7 @@ void* Serve(void*) {
         batch.swap(pending);
       }
       if (batch.empty()) { usleep(10000); continue; }
-      if (!SendAll(client, batch.data(), batch.size())) break;
+      if (!SendSocketAll(client, batch.data(), batch.size())) break;
     }
     close(client);
   }
