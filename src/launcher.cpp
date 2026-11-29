@@ -3,6 +3,7 @@
 #include "xbox360ps5/build_version.hpp"
 #include "xbox360ps5/cover_geometry.hpp"
 #include "xbox360ps5/launcher.hpp"
+#include "xbox360ps5/launch_executables.hpp"
 #include "xbox360ps5/canary_audio.hpp"
 #include "xbox360ps5/gpu_diagnostics.hpp"
 #include "xenia/base/cvar.h"
@@ -522,15 +523,15 @@ uint64_t LibrarySignature(const std::vector<std::string>& roots) {
     for (fs::directory_iterator at(directory, error), end; !error && at != end; at.increment(error)) entries.push_back(*at);
     // The order a folder is read in is not always the same.
     std::sort(entries.begin(), entries.end(), [](const fs::directory_entry& a, const fs::directory_entry& b) { return a.path() < b.path(); });
-    int executables = 0;
-    for (const auto& entry : entries) {
-      if (Lower(entry.path().extension().string()) != ".xex" || entry.is_directory(error)) continue;
-      ++executables;
-      if (Lower(entry.path().filename().string()) == "default.xex") { executables = 1; break; }
-    }
-    if (executables == 1) {
-      // How many things the game's folder holds: it grows during a copy.
+    const auto executables = launch_executables::Select(directory, entries);
+    if (!executables.empty()) {
+      // Mix the same executable paths that Scan exposes, not only the count.
       mix(directory.generic_string(), entries.size());
+      for (const auto& executable : executables) {
+        std::error_code size_error;
+        const auto size = fs::file_size(executable, size_error);
+        mix(executable.generic_string(), size_error ? 0 : uint64_t(size));
+      }
       if (directory != root) return;
     }
     for (const auto& entry : entries) {
@@ -620,6 +621,7 @@ void Launcher::Scan() {
     std::ifstream info(cache.string() + ".txt");
     std::string title, id, hash;
     if (std::getline(info, title) && !title.empty()) game.name = title;
+    if (game.show_executable) game.name += " [" + game.path.filename().string() + "]";
     if (std::getline(info, id) && !id.empty()) game.title_id = id;
     if (std::getline(info, hash) && !hash.empty()) game.hash = std::strtoull(hash.c_str(), nullptr, 16);
     // Before the first launch the id comes from the game's own header.
@@ -647,18 +649,17 @@ void Launcher::Scan() {
     std::vector<fs::directory_entry> entries;
     for (fs::directory_iterator at(directory, error), end; !error && at != end; at.increment(error)) entries.push_back(*at);
     XELOGI("LAUNCHER directory {} entries {} error {}", directory.string(), entries.size(), error.value());
-    // An extracted game is its folder: default.xex, or the only .xex in it.
-    fs::path executable;
-    int executables = 0;
-    for (const auto& entry : entries) {
-      if (Lower(entry.path().extension().string()) != ".xex" || entry.is_directory(error)) continue;
-      ++executables;
-      if (Lower(entry.path().filename().string()) == "default.xex") { executable = entry.path(); executables = 1; break; }
-      executable = entry.path();
-    }
-    if (executables == 1) {
+    // An extracted game normally uses default.xex (or the only XEX).
+    // An explicit manifest can expose several executable variants sharing data.
+    const auto executables = launch_executables::Select(directory, entries);
+    if (!executables.empty()) {
       const std::string name = directory == root ? Tr("Jogo em ") + root.filename().string() : directory.filename().string();
-      add({name, executable, "XEX", directory.string()}, {});
+      for (const auto& executable : executables) {
+        GameEntry game{name, executable, "XEX", directory.string()};
+        game.show_executable = executables.size() > 1 ||
+            Lower(executable.filename().string()) != "default.xex";
+        add(std::move(game), {});
+      }
       if (directory != root) return;  // Nothing below a game is another game.
     }
     for (const auto& entry : entries) {

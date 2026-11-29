@@ -27,6 +27,7 @@ struct GameEntry {
   std::string size;
   uint64_t hash = 0;           // Executable hash, known after the first launch.
   int cover = -1;              // Index into the launcher's textures.
+  bool show_executable = false;  // Keep variants distinct even after title metadata is cached.
 };
 // Options kept in /download0/xbox360ps5/settings.txt. Every choice is a small
 // integer. Options() describes the ones the menus show: the settings sheet's
