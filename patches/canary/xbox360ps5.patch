@@ -7090,7 +7090,7 @@ index 2c1e75856..71151beef 100644
    std::mutex thread_lock_;
  };
 diff --git a/src/xenia/memory.cc b/src/xenia/memory.cc
-index 706bd4809..5ebf54aff 100644
+index 706bd4809..7d15d1090 100644
 --- a/src/xenia/memory.cc
 +++ b/src/xenia/memory.cc
 @@ -22,6 +22,9 @@
@@ -7176,7 +7176,38 @@ index 706bd4809..5ebf54aff 100644
  }
  
  void RandomizeMemory(void* range_start, uint32_t size) {
-@@ -1129,13 +1179,12 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
+@@ -1087,17 +1137,23 @@ bool BaseHeap::Alloc(uint32_t size, uint32_t alignment,
+ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
+                           uint32_t alignment, uint32_t allocation_type,
+                           uint32_t protect) {
+-  alignment = xe::round_up(alignment, page_size_);
+-  size = xe::align(size, alignment);
+-  assert_true((base_address + host_address_offset_) % alignment == 0);
+-  uint32_t page_count = get_page_count(size, page_size_);
+-  uint32_t start_page_number = (base_address - heap_base_) / page_size_;
+-  uint32_t end_page_number = start_page_number + page_count - 1;
++  if (!size || !page_size_ || base_address < heap_base_) return false;
++  // Alignment constrains the address, not the allocation extent. In
++  // particular a physical alias must pin exactly the page-rounded region
++  // already allocated by its parent.
++  const uint64_t address_alignment = std::max<uint64_t>(
++      page_size_, xe::round_up(uint64_t(alignment), uint64_t(page_size_)));
++  assert_true((uint64_t(base_address) + host_address_offset_) %
++                  address_alignment == 0);
++  const uint32_t page_count =
++      uint32_t((uint64_t(size) + page_size_ - 1) / page_size_);
++  const uint32_t start_page_number = (base_address - heap_base_) / page_size_;
+   if (start_page_number >= page_table_.size() ||
+-      end_page_number > page_table_.size()) {
++      page_count > page_table_.size() - start_page_number) {
+     XELOGE("BaseHeap::AllocFixed passed out of range address range");
+     return false;
+   }
++  const uint32_t end_page_number = start_page_number + page_count - 1;
+ 
+   auto global_lock = global_critical_region_.Acquire();
+ 
+@@ -1129,13 +1185,12 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
    if (allocation_type == kMemoryAllocationReserve) {
      // Reserve is not needed, as we are mapped already.
    } else {
@@ -7193,7 +7224,7 @@ index 706bd4809..5ebf54aff 100644
        if (!result) {
          XELOGE("BaseHeap::AllocFixed failed to alloc range from host");
          return false;
-@@ -1144,9 +1193,6 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
+@@ -1144,9 +1199,6 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
        if (cvars::scribble_heap && protect & kMemoryProtectWrite) {
          RandomizeMemory(result, page_count * page_size_);
        }
@@ -7203,7 +7234,7 @@ index 706bd4809..5ebf54aff 100644
      }
    }
  
-@@ -1184,135 +1230,105 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
+@@ -1184,135 +1236,105 @@ bool BaseHeap::AllocFixed(uint32_t base_address, uint32_t size,
  
    return true;
  }
@@ -7412,7 +7443,7 @@ index 706bd4809..5ebf54aff 100644
      return false;
    }
  
-@@ -1323,13 +1339,12 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address,
+@@ -1323,13 +1345,12 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address,
    if (allocation_type == kMemoryAllocationReserve) {
      // Reserve is not needed, as we are mapped already.
    } else {
@@ -7429,7 +7460,7 @@ index 706bd4809..5ebf54aff 100644
        if (!result) {
          XELOGE("BaseHeap::Alloc failed to alloc range from host");
          // Restore the free block since we failed.
-@@ -1340,9 +1355,6 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address,
+@@ -1340,9 +1361,6 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address,
        if (cvars::scribble_heap && (protect & kMemoryProtectWrite)) {
          RandomizeMemory(result, page_count << page_size_shift_);
        }
@@ -7439,7 +7470,7 @@ index 706bd4809..5ebf54aff 100644
      }
    }
  
-@@ -1597,10 +1609,12 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,
+@@ -1597,10 +1615,12 @@ bool BaseHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,
            }
          }
  
@@ -7455,7 +7486,15 @@ index 706bd4809..5ebf54aff 100644
        }
  
        if (old_protect) {
-@@ -2086,6 +2100,7 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
+@@ -1916,6 +1936,7 @@ bool PhysicalHeap::AllocRange(uint32_t low_address, uint32_t high_address,
+   // Allocate from parent heap (gets our physical address in 0-512mb).
+   low_address = std::max(heap_base_, low_address);
+   high_address = std::min(heap_base_ + (heap_size_ - 1), high_address);
++  if (low_address > high_address) return false;
+   uint32_t parent_low_address = GetPhysicalAddress(low_address);
+   uint32_t parent_high_address = GetPhysicalAddress(high_address);
+   uint32_t parent_address;
+@@ -2086,6 +2107,7 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
      xe::memory::PageAccess protect_access) XE_RESTRICT {
    uint8_t* protect_base = membase_ + heap_base_;
    uint32_t protect_system_page_first = UINT32_MAX;
@@ -7463,7 +7502,7 @@ index 706bd4809..5ebf54aff 100644
  
    SystemPageFlagsBlock* XE_RESTRICT sys_page_flags = system_page_flags_.data();
  
-@@ -2155,11 +2170,27 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
+@@ -2155,11 +2177,27 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
        if (protect_system_page_first == UINT32_MAX) {
          protect_system_page_first = i;
        }
@@ -7492,7 +7531,7 @@ index 706bd4809..5ebf54aff 100644
              protect_access);
          protect_system_page_first = UINT32_MAX;
        }
-@@ -2169,7 +2200,7 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
+@@ -2169,7 +2207,7 @@ XE_NOINLINE void PhysicalHeap::EnableAccessCallbacksInner(
    if (protect_system_page_first != UINT32_MAX) {
      xe::memory::Protect(
          protect_base + (protect_system_page_first << system_page_shift_),
@@ -7501,7 +7540,7 @@ index 706bd4809..5ebf54aff 100644
              << system_page_shift_,
          protect_access);
    }
-@@ -2431,6 +2462,28 @@ bool PhysicalHeap::TriggerCallbacks(
+@@ -2431,6 +2469,28 @@ bool PhysicalHeap::TriggerCallbacks(
    return true;
  }
  

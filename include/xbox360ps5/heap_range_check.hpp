@@ -58,6 +58,66 @@ inline int CheckHeapRanges() {
       require(parent.unreserved_page_count()==131056 &&
               alias.unreserved_page_count()==8191,"parent/alias accounting");
     }
+    {
+      VirtualHeap parent;
+      parent.Initialize(nullptr,nullptr,HeapType::kGuestPhysical,0,0x20000000,page);
+      PhysicalHeap alias;
+      alias.Initialize(nullptr,nullptr,HeapType::kGuestPhysical,0xa0000000,0x20000000,0x10000,&parent);
+      require(alias.AllocRange(0xa0040000,0xa00fffff,0x10000,0x40000,
+              kMemoryAllocationReserve,kMemoryProtectRead,false,&address) &&
+              address==0xa0040000,"physical alias aligned allocation");
+      uint32_t parent_size=0,alias_size=0;
+      require(parent.QuerySize(0x40000,&parent_size) &&
+              alias.QuerySize(address,&alias_size),"physical alias query");
+      std::printf("ALIAS EXTENT parent=%u child=%u parent free=%u child free=%u\n",
+              parent_size,alias_size,parent.unreserved_page_count(),alias.unreserved_page_count());
+      require(parent_size==0x10000 && alias_size==0x10000 &&
+              parent.unreserved_page_count()==131056 &&
+              alias.unreserved_page_count()==8191,"physical alias exact extent");
+      // The adjacent physical page is still available, in both mappings.
+      uint32_t adjacent=0;
+      require(alias.AllocRange(address+0x10000,address+0x1ffff,0x10000,0x10000,
+              kMemoryAllocationReserve,kMemoryProtectRead,false,&adjacent) &&
+              adjacent==address+0x10000,"adjacent alias page");
+    }
+    {
+      VirtualHeap h;
+      h.Initialize(nullptr,nullptr,HeapType::kGuestXex,base,16*page,page);
+      auto fixed=[&](uint32_t address,uint32_t size,uint32_t align){
+        return h.AllocFixed(address,size,align,kMemoryAllocationReserve,kMemoryProtectRead);
+      };
+      require(fixed(base,page+1,4*page),"fixed page-rounded extent");
+      uint32_t n=0;
+      require(h.QuerySize(base,&n) && n==2*page &&
+              h.unreserved_page_count()==14,"fixed exact size independent of alignment");
+      require(fixed(base+2*page,page,page),"adjacent fixed allocation");
+      require(h.Release(base) && h.Release(base+2*page),"fixed release");
+      require(fixed(base+15*page,page,page),"last fixed page");
+      require(h.Release(base+15*page),"last fixed page release");
+      require(!fixed(base+15*page,2*page,page),"one-page overflow");
+      require(!fixed(base-4*page,page,page),"fixed below heap");
+      require(!fixed(base+16*page,page,page),"fixed above heap");
+      require(!fixed(base,0,page),"fixed zero size");
+      require(!fixed(base,0xffffffff,page),"fixed size rounding overflow");
+      require(h.unreserved_page_count()==16,"fixed negative accounting");
+    }
+    {
+      VirtualHeap parent;
+      parent.Initialize(nullptr,nullptr,HeapType::kGuestPhysical,0,0x20000000,page);
+      PhysicalHeap alias;
+      alias.Initialize(nullptr,nullptr,HeapType::kGuestPhysical,0xa0000000,0x20000000,0x10000,&parent);
+      require(alias.AllocFixed(0xa0040000,0x10000,0x40000,
+              kMemoryAllocationReserve,kMemoryProtectRead),"fixed alias admission");
+      uint32_t parent_size=0,alias_size=0;
+      require(parent.QuerySize(0x40000,&parent_size) && alias.QuerySize(0xa0040000,&alias_size) &&
+              parent_size==0x10000 && alias_size==0x10000,"fixed alias matching extent");
+      require(!alias.AllocRange(0x80000000,0x9fffffff,0x10000,0x10000,
+              kMemoryAllocationReserve,kMemoryProtectRead,false,&address),"alias outside below");
+      require(!alias.AllocRange(0xc0000000,0xc00fffff,0x10000,0x10000,
+              kMemoryAllocationReserve,kMemoryProtectRead,false,&address),"alias outside above");
+      require(parent.unreserved_page_count()==131056 &&
+              alias.unreserved_page_count()==8191,"alias failure accounting");
+    }
     // Compare the actual reserve-only production heap to a page bitmap oracle.
     // Keep addresses/alignments within a small fixture and include unaligned
     // byte bounds. All allocations must fit completely in the caller window.
@@ -94,7 +154,7 @@ inline int CheckHeapRanges() {
         ++checks;
       }
     }
-    std::printf("PASS: inclusive heap boundaries, full/last page, aligned top-down, physical alias, %u randomized oracle cases\n",checks);
+    std::printf("PASS: inclusive heap boundaries, full/last page, aligned top-down, physical alias, fixed extents and bounds, %u randomized oracle cases\n",checks);
     return 0;
   } catch(const std::exception& e) {
     std::fprintf(stderr,"HEAP RANGE FAIL: %s\n",e.what());
