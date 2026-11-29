@@ -23,6 +23,7 @@
 #include "xbox360ps5/dualsense_input.hpp"
 #include "xbox360ps5/autotest.hpp"
 #include "xbox360ps5/launcher.hpp"
+#include "xbox360ps5/reach_devkit.hpp"
 #include "xbox360ps5/achievement_hook.hpp"
 #include "xbox360ps5/notify.hpp"
 #include "xbox360ps5/web_settings.hpp"
@@ -62,6 +63,7 @@ DECLARE_path(log_file);
 DECLARE_bool(vsync);
 DECLARE_int32(log_level);
 DECLARE_bool(headless);
+DECLARE_int32(console_type);
 // The launcher's language setting. Canary declares this variable in its kernel
 // without defining it (the language comes from the signed-in profile there).
 DECLARE_bool(mute);
@@ -918,6 +920,16 @@ int main(int argc, char** argv) {
     XELOGE("Configured game {} does not exist; opening the library", game.string());
     game.clear();
   }
+  // XBDM must be registered by Emulator::Setup, not after LaunchPath.
+  // A pending guest title switch is read by XamModule after Setup; peek at
+  // its path without consuming launch data or changing its launch semantics.
+  const auto boot_game = game.empty() ? xbox360ps5::reach_devkit::PeekLoaderHostPath(
+      storage / "launch_data.bin") : game;
+  const bool started_devkit = xbox360ps5::reach_devkit::NeedsDevelopment(boot_game);
+  if (started_devkit) {
+    cvars::console_type = 0;  // Canary: 0 development kit, -1 retail.
+    XELOGW("Reach development profile: XBDM registration requested before kernel setup");
+  }
   XELOGI("GAME FILE {}", game.empty() ? "(library)" : game.string());
   Stage("BOOT window");
   NativeContext context;
@@ -1351,9 +1363,20 @@ int main(int argc, char** argv) {
         settings_title = log_id;
         overrides = xbox360ps5::LoadGameOverrides(settings_title);
         settings = xbox360ps5::ForGame(global, settings_title, overrides);
-        if (!switched && xbox360ps5::StartOptionsDiffer(settings, started)) {
+        const bool wants_devkit = xbox360ps5::reach_devkit::NeedsDevelopment(game);
+        if (switched && wants_devkit != started_devkit) {
+          // The guest's pending launch data has already been consumed. Do
+          // not synthesize another guest launch or boot with the wrong kernel.
+          XELOGE("Reach title switch: development profile changed after kernel setup");
+          std::ofstream(storage / "notice.txt", std::ios::trunc)
+              << "Reach: development profile changed during title switch; select the executable again.\n";
+          restart = true;
+          break;
+        }
+        if (!switched && (wants_devkit != started_devkit ||
+                          xbox360ps5::StartOptionsDiffer(settings, started))) {
           // Some are only read as the emulator starts: start again, straight into this game.
-          XELOGW("Settings: {} has start options of its own; restarting into it", chosen.name);
+          XELOGW("Settings: {} requires different startup options or development profile; restarting into it", chosen.name);
           std::ofstream(storage / "launch-once.txt", std::ios::trunc) << game.string() << "\n" << settings_title << "\n";
           restart = true;
           break;
@@ -1376,6 +1399,7 @@ int main(int argc, char** argv) {
         Stage(launch_stage.c_str());
         Stage("BOOT launch");
         XELOGI("GAME FILE {}", game.string());
+        XELOGW("Reach development profile: {}", wants_devkit ? "enabled" : "not requested");
         window.TakeIcon();
         // Kept with a later launch request, so the restart finds the game again.
         xam->loader_data().host_path = xe::path_to_utf8(game);
