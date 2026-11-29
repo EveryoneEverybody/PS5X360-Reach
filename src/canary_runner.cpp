@@ -20,6 +20,7 @@
 #include "xbox360ps5/file_open_check.hpp"
 #include "xbox360ps5/perf_report.hpp"
 #include "xbox360ps5/shader_storage_check.hpp"
+#include "xbox360ps5/heap_range_check.hpp"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
@@ -81,6 +82,10 @@ class HeadlessWindow final : public xe::ui::Window {
 }
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::strcmp(argv[1], "--check-heap-ranges") == 0) {
+    xe::InitializeLogging("xbox360ps5-heap-check");
+    return xbox360ps5::CheckHeapRanges();
+  }
   if (argc == 2 && std::strcmp(argv[1], "--check-reach-perf") == 0) {
     xe::InitializeLogging("xbox360ps5-perf-check");
     return xbox360ps5::CheckReachPerf();
