@@ -87,6 +87,18 @@ class IoCounter {
   std::atomic<uint64_t> calls_{0},bytes_{0},elapsed_{0},worst_{0},slow_{0},errors_{0};
 };
 inline std::array<IoCounter,static_cast<unsigned>(IoKind::count)> io;
+enum class WorkKind : unsigned { pipeline_create, placeholder_create, pipeline_wait, query_wait, count };
+inline constexpr const char* kWorkNames[]={"real-pipeline-create","placeholder-pipeline-create","pipeline-completion-wait","query-completion-wait"};
+inline std::array<IoCounter,static_cast<unsigned>(WorkKind::count)> work;
+class WorkScope {
+ public:
+  explicit WorkScope(WorkKind kind):kind_(kind),start_(NowUs()) {}
+  ~WorkScope(){work[static_cast<unsigned>(kind_)].Add(0,NowUs()-start_,true);}
+  WorkScope(const WorkScope&)=delete;
+  WorkScope& operator=(const WorkScope&)=delete;
+ private:
+  WorkKind kind_; uint64_t start_;
+};
 inline bool IsMap(std::string_view name) {
   if(name.size()<4) return false;
   const auto s=name.substr(name.size()-4);

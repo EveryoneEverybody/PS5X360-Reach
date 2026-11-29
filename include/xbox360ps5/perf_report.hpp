@@ -7,6 +7,7 @@ namespace xbox360ps5::perf {
 inline void Discard() {
   frames.Take();
   for(auto& counter:io) counter.Take();
+  for(auto& counter:work) counter.Take();
 }
 inline void Report() {
   const auto f=frames.Take();
@@ -21,6 +22,13 @@ inline void Report() {
     if(!r.calls && !r.bytes && !r.elapsed_us && !r.errors) continue;
     XELOGW("REACH-PERF {}: {} calls {} bytes, inclusive {:.3f} ms, worst {:.3f} ms, >20 ms {}, errors {}",
       kIoNames[i],r.calls,r.bytes,double(r.elapsed_us)/1000,
+      double(r.worst_us)/1000,r.over20,r.errors);
+  }
+  for(size_t i=0;i<work.size();++i) {
+    const auto r=work[i].Take();
+    if(!r.calls && !r.elapsed_us && !r.errors) continue;
+    XELOGW("REACH-PERF {}: {} calls, inclusive {:.3f} ms, worst {:.3f} ms, >20 ms {}, errors {}",
+      kWorkNames[i],r.calls,double(r.elapsed_us)/1000,
       double(r.worst_us)/1000,r.over20,r.errors);
   }
 }
