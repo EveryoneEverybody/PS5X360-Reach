@@ -57,6 +57,9 @@ class DriverCacheCheckpoint {
   using Report=std::function<void(bool,size_t,uint64_t)>;
   struct Timing {
     std::chrono::milliseconds first{10000}, repeat{30000}, quiet{1000};
+    // A driver can serialize under a global cache lock, and the filesystem
+    // can stall unrelated writers. On a console keep snapshots out of play.
+    bool periodic=true;
   };
   ~DriverCacheCheckpoint() { Stop(false); }
   bool Start(std::filesystem::path path, DriverCacheIdentity identity,
@@ -67,6 +70,9 @@ class DriverCacheCheckpoint {
     dirty_=saved_=0; last_dirty_=0;
     next_=Clock::now()+timing_.first;
     stopping_=pending_=false;
+    // Retain capture and report for orderly teardown, with no worker and
+    // hence no possible automatic capture while the title is rendering.
+    if(!timing_.periodic)return true;
     try { worker_=std::thread([this]{Run();}); }
     catch (...) { capture_={}; report_={}; return false; }
     return true;

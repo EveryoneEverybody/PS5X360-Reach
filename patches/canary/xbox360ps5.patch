@@ -3270,7 +3270,7 @@ index 82c7463b6..4b792fe6b 100644
  
   private:
 diff --git a/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc b/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc
-index 0f038e4b0..b37328e58 100644
+index 0f038e4b0..4e9ae7f45 100644
 --- a/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc
 +++ b/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc
 @@ -8,6 +8,13 @@
@@ -3570,7 +3570,7 @@ index 0f038e4b0..b37328e58 100644
    // Recreate the VkPipelineCache with the loaded data.
    if (vk_pipeline_cache_ != VK_NULL_HANDLE) {
      dfn.vkDestroyPipelineCache(device, vk_pipeline_cache_, nullptr);
-@@ -3435,6 +3569,31 @@ void VulkanPipelineCache::InitializeShaderStorage(
+@@ -3435,6 +3569,52 @@ void VulkanPipelineCache::InitializeShaderStorage(
                                &vk_pipeline_cache_);
    }
  
@@ -3580,29 +3580,50 @@ index 0f038e4b0..b37328e58 100644
 +    const auto get_data=dfn.vkGetPipelineCacheData;
 +    // A flags=0 Vulkan cache uses driver-internal synchronization. The
 +    // checkpoint worker is joined before destruction or replacement.
++    xbox360ps5::DriverCacheCheckpoint::Timing checkpoint_timing;
++#if XE_PLATFORM_PS5
++    // Physical Reach witness: 6-8 MiB snapshots lasted 12-17 seconds.
++    // RADV serializes under its cache lock on both size and data queries.
++    // Keep the validated warm cache and orderly teardown publication, but
++    // stop initiating expensive cache exports during live rendering.
++    checkpoint_timing.periodic=false;
++    XELOGW("REACH-PERF driver cache policy: teardown-only; live checkpoints disabled");
++#endif
 +    const bool started=driver_checkpoint_->Start(vk_pipeline_cache_path_,identity,
 +      [device,handle,get_data](std::vector<uint8_t>& bytes) {
++        const auto started_at=xbox360ps5::perf::NowUs();
 +        size_t size=0;
-+        if (get_data(device,handle,&size,nullptr)!=VK_SUCCESS ||
-+            size<32 || size>xbox360ps5::kDriverCheckpointLimit) return false;
++        const auto query_result=get_data(device,handle,&size,nullptr);
++        const auto queried_at=xbox360ps5::perf::NowUs();
++        if (query_result!=VK_SUCCESS || size<32 ||
++            size>xbox360ps5::kDriverCheckpointLimit) {
++          XELOGW("REACH-PERF driver cache size query: {} bytes, {:.3f} ms, result {}",
++                 size,double(queried_at-started_at)/1000,int(query_result));
++          return false;
++        }
 +        bytes.resize(size);
-+        if (get_data(device,handle,&size,bytes.data())!=VK_SUCCESS ||
-+            size>bytes.size()) return false;
++        const auto serialize_start=xbox360ps5::perf::NowUs();
++        const auto serialize_result=get_data(device,handle,&size,bytes.data());
++        const auto serialize_end=xbox360ps5::perf::NowUs();
++        XELOGW("REACH-PERF driver cache snapshot: query {:.3f} ms, serialize {:.3f} ms, result {}, {} bytes",
++               double(queried_at-started_at)/1000,double(serialize_end-serialize_start)/1000,
++               int(serialize_result),size);
++        if (serialize_result!=VK_SUCCESS || size>bytes.size()) return false;
 +        bytes.resize(size);
 +        return true;
 +      },
 +      [title_id](bool ok,size_t bytes,uint64_t us) {
 +        XELOGW("REACH-PERF driver cache checkpoint: title {:08X}, {} bytes, {:.3f} ms, {}",
 +               title_id,bytes,double(us)/1000,ok?"saved":"not saved; previous preserved");
-+      }, {});
-+    if(!started) XELOGW("REACH-PERF driver cache checkpoint worker unavailable");
++      }, checkpoint_timing);
++    if(!started) XELOGW("REACH-PERF driver cache checkpoint unavailable");
 +  }
 +#endif
 +
    // Create pipelines from stored descriptions.
    if (!pipeline_stored_descriptions.empty()) {
      uint64_t pipeline_creation_start = xe::Clock::QueryHostTickCount();
-@@ -3606,6 +3765,10 @@ void VulkanPipelineCache::InitializeShaderStorage(
+@@ -3606,6 +3786,10 @@ void VulkanPipelineCache::InitializeShaderStorage(
              tessellation_control_shader;
          creation_arguments.render_pass = render_pass;
          creation_arguments.priority = priority;
@@ -3613,7 +3634,7 @@ index 0f038e4b0..b37328e58 100644
          creation_queue_.push(creation_arguments);
          creation_request_cond_.notify_one();
        } else {
-@@ -3683,7 +3846,21 @@ void VulkanPipelineCache::InitializeShaderStorage(
+@@ -3683,7 +3867,21 @@ void VulkanPipelineCache::InitializeShaderStorage(
    }
  }
  
@@ -3635,7 +3656,7 @@ index 0f038e4b0..b37328e58 100644
    // Save VkPipelineCache to disk before shutting down storage.
    if (vk_pipeline_cache_ != VK_NULL_HANDLE &&
        !vk_pipeline_cache_path_.empty()) {
-@@ -3699,6 +3876,12 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+@@ -3699,6 +3897,12 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
        std::vector<uint8_t> cache_data(cache_size);
        if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &cache_size,
                                       cache_data.data()) == VK_SUCCESS) {
@@ -3648,7 +3669,7 @@ index 0f038e4b0..b37328e58 100644
          if (FILE* cache_file =
                  xe::filesystem::OpenFile(vk_pipeline_cache_path_, "wb")) {
            fwrite(cache_data.data(), 1, cache_size, cache_file);
-@@ -3708,6 +3891,7 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+@@ -3708,6 +3912,7 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
        }
      }
    }

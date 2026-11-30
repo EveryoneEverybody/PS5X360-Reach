@@ -76,6 +76,30 @@ int main() {
   assert(captures==4 && reports==4);
   assert(ReadDriverCache(path,id)==newer);
   assert(!checkpoint.RequestIfDue());
+  // Console policy: no periodic work regardless of quiet time or dirtiness.
+  // Existing valid cache remains readable, and an orderly final save is
+  // still permitted. A non-saving close never invokes the capture callback.
+  auto teardown_timing=timing;
+  teardown_timing.periodic=false;
+  captures=0;reports=0;
+  assert(checkpoint.Start(path,id,[&](std::vector<uint8_t>& b){
+    ++captures;b=valid;return true;
+  },[&](bool,size_t,uint64_t){++reports;},teardown_timing));
+  checkpoint.MarkDirty();
+  std::this_thread::sleep_for(150ms);
+  assert(!checkpoint.Due()&&!checkpoint.RequestIfDue());
+  assert(captures==0&&reports==0);
+  assert(ReadDriverCache(path,id)==newer);
+  checkpoint.Stop(true);
+  assert(captures==1&&reports==1&&checkpoint.SavedGeneration()==1);
+  assert(ReadDriverCache(path,id)==valid);
+  assert(checkpoint.Start(path,id,[&](std::vector<uint8_t>& b){
+    ++captures;b=newer;return true;
+  },[&](bool,size_t,uint64_t){++reports;},teardown_timing));
+  checkpoint.MarkDirty();
+  checkpoint.Stop(false);
+  assert(captures==1&&reports==1&&ReadDriverCache(path,id)==valid);
+  std::cout<<"PASS: teardown-only policy, no live capture, warm cache retained, final save, no-save close\n";
   std::filesystem::remove_all(root);
   std::cout<<"PASS: driver identity, bounds, quiet/rate admission, background publish, failure preservation, final save and join\n";
 }
