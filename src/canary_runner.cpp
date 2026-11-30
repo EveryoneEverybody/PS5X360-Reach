@@ -22,6 +22,7 @@
 #include "xbox360ps5/shader_storage_check.hpp"
 #include "xbox360ps5/heap_range_check.hpp"
 #include "xbox360ps5/streaming_io_check.hpp"
+#include "xbox360ps5/staged_map_read_check.hpp"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
@@ -154,6 +155,12 @@ int main(int argc, char** argv) {
   std::printf("RUNNER SETUP %08x\n", unsigned(status));
   if (status) return 1;
   if (!xbox360ps5::MountUtilityCache(*emulator.file_system(), root)) return 7;
+  if (std::getenv("XBOX360PS5_CHECK_STAGED_MAP_READ")) {
+    const int result=xbox360ps5::CheckStagedMapRead(emulator,root);
+    xe::FlushLog();
+    std::fflush(stdout);
+    std::_Exit(result);
+  }
   if (std::getenv("XBOX360PS5_CHECK_STREAMING_IO")) {
     const int result=xbox360ps5::CheckStreamingIo(emulator,root);
     xe::FlushLog();
