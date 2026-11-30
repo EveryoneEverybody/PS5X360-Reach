@@ -2,6 +2,7 @@
 #pragma once
 #include "xbox360ps5/perf_trace.hpp"
 #include "xbox360ps5/kernel_io_trace.hpp"
+#include "xbox360ps5/memexport_diagnostics.hpp"
 #include "xenia/base/logging.h"
 
 namespace xbox360ps5::perf {
@@ -10,8 +11,15 @@ inline void Discard() {
   for(auto& counter:io) counter.Take();
   for(auto& counter:work) counter.Take();
   for(auto& counter:kernel_io) counter.Take();
+  for(unsigned format:{8u,9u,14u})memexport_diag::formats.Take(format);
 }
 inline void Report() {
+  constexpr std::pair<unsigned,const char*> unresearched_formats[]={
+      {8,"k_8_A"},{9,"k_8_B"},{14,"k_8_8_8_8_A"}};
+  for(const auto& [format,name]:unresearched_formats){
+    const auto count=memexport_diag::formats.Take(format);
+    if(count)XELOGW("REACH-PERF unresearched memexport {}: {} observations; format semantics still unqualified",name,count);
+  }
   const auto f=frames.Take();
   // Successful guest output refresh intervals, not GPU timings or TV flips.
   if(f.count || f.dropped) {

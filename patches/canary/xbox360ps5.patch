@@ -1935,10 +1935,33 @@ index dfe42737f..8e349e5be 100644
    uint32_t primary_buffer_ptr_ = 0;
    uint32_t primary_buffer_size_ = 0;
 diff --git a/src/xenia/gpu/draw_util.cc b/src/xenia/gpu/draw_util.cc
-index 7d90ede70..7ea232151 100644
+index 7d90ede70..9e62d5a80 100644
 --- a/src/xenia/gpu/draw_util.cc
 +++ b/src/xenia/gpu/draw_util.cc
-@@ -1040,10 +1040,16 @@ bool GetResolveInfo(const RegisterFile& regs, const Memory& memory,
+@@ -8,6 +8,9 @@
+  */
+ 
+ #include "xenia/gpu/draw_util.h"
++#if XE_PLATFORM_PS5
++#include "xbox360ps5/memexport_diagnostics.hpp"
++#endif
+ 
+ #include "xenia/base/cvar.h"
+ #include "xenia/base/logging.h"
+@@ -906,6 +909,12 @@ void AddMemExportRanges(const RegisterFile& regs, const Shader& shader,
+       case xenos::ColorFormat::k_8_A:
+       case xenos::ColorFormat::k_8_B:
+       case xenos::ColorFormat::k_8_8_8_8_A:
++#if XE_PLATFORM_PS5
++        // Preserve the actual range and shader behavior. Emit the first
++        // warning for each format and count every subsequent observation.
++        if (!xbox360ps5::memexport_diag::formats.Record(uint32_t(stream.format)))
++          break;
++#endif
+         XELOGW(
+             "Memexport done to an unresearched format {}, report the game to "
+             "Xenia developers!",
+@@ -1040,10 +1049,16 @@ bool GetResolveInfo(const RegisterFile& regs, const Memory& memory,
  
    if (rb_copy_control.copy_command != xenos::CopyCommand::kRaw &&
        rb_copy_control.copy_command != xenos::CopyCommand::kConvert) {
@@ -1959,7 +1982,7 @@ index 7d90ede70..7ea232151 100644
      assert_always();
      return false;
    }
-@@ -1053,7 +1059,13 @@ bool GetResolveInfo(const RegisterFile& regs, const Memory& memory,
+@@ -1053,7 +1068,13 @@ bool GetResolveInfo(const RegisterFile& regs, const Memory& memory,
    // D3D9 HACK: Vertices to use are always in vf0, and are written by the CPU.
    xenos::xe_gpu_vertex_fetch_t fetch = regs.GetVertexFetch(0);
    if (fetch.type != xenos::FetchConstantType::kVertex || fetch.size != 3 * 2) {
