@@ -12,6 +12,8 @@ unsigned long long ThreadCpus(void* thread);
 int ThreadPriority(void* thread);
 // "cpu N, priority P, cpus 0xMASK" for the calling thread.
 void DescribeThread(char* out, size_t size);
+// Disposable native priority probe; no game-thread policy change.
+void RunNativePriorityProbe();
 // Puts the calling thread where the current arrangement wants it: the GPU
 // command thread (gpu) on its own core, every other thread off that core. A
 // thread calls this when it starts; the GPU command thread calls it again as

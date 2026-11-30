@@ -11,6 +11,8 @@
 // CPU 2 or its other half, CPU 3 (CPUs come in pairs, 0-1, 2-3, ...; the first
 // pair is left alone because the system's own work lands there).
 #include "xbox360ps5/thread_place.hpp"
+#include "xbox360ps5/native_priority_probe.hpp"
+#include "xbox360ps5/crash_report.hpp"
 #include <atomic>
 #include <cstdio>
 #include <pthread.h>
@@ -54,6 +56,46 @@ int ThreadPriority(void* thread) {
 }
 void DescribeThread(char* out, size_t size) {
   std::snprintf(out, size, "cpu %d, priority %d, cpus 0x%llx", CurrentCpu(), ThreadPriority(nullptr), ThreadCpus(nullptr));
+}
+void RunNativePriorityProbe() {
+  struct Data {
+    PriorityProbe probe;
+    int policy_rc=-1, policy=-1, posix_priority=-1;
+  };
+  static Data data;
+  pthread_t worker{};
+  const int create_rc=pthread_create(&worker,nullptr,[](void* arg)->void* {
+    auto& d=*static_cast<Data*>(arg);
+    const auto self=pthread_self();
+    sched_param param{};
+    d.policy_rc=pthread_getschedparam(self,&d.policy,&param);
+    if(!d.policy_rc) d.posix_priority=param.sched_priority;
+    d.probe=ProbeNativePriority(
+        [self](int* value){return scePthreadGetprio(self,value);},
+        [self](int value){return scePthreadSetprio(self,value);});
+    return nullptr;
+  },&data);
+  char line[180];
+  if(create_rc) {
+    std::snprintf(line,sizeof(line),"REACH-PRIORITY create rc=%d; not tested",create_rc);
+    Stage(line);
+    return;
+  }
+  const int join_rc=pthread_join(worker,nullptr);
+  if(join_rc) {
+    // The worker is expected to be joinable; do not inspect shared output.
+    std::snprintf(line,sizeof(line),"REACH-PRIORITY join rc=%d; not qualified",join_rc);
+    Stage(line);
+    return;
+  }
+  const auto& p=data.probe;
+  std::snprintf(line,sizeof(line),"REACH-PRIORITY POSIX policy rc=%d policy=%d priority=%d; native get rc=%d priority=%d",
+                data.policy_rc,data.policy,data.posix_priority,p.initial_rc,p.initial);
+  Stage(line);
+  std::snprintf(line,sizeof(line),"REACH-PRIORITY attempted=%d target=%d set rc=%d read rc=%d observed=%d restore rc=%d verify rc=%d restored=%d %s",
+                int(p.attempted),p.target,p.set_rc,p.read_rc,p.observed,
+                p.restore_rc,p.verify_rc,p.restored,p.passed()?"PASS":"UNQUALIFIED");
+  Stage(line);
 }
 void PlaceCallingThread(bool gpu) {
   if (gpu) gpu_thread = pthread_self();

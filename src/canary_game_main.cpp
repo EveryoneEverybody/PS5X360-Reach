@@ -802,6 +802,9 @@ int main(int argc, char** argv) {
     Stage(caught ? "BOOT exceptions: thrown and caught" : "BOOT exceptions: NOT caught (unwinding fails)");
   }
   Stage("BOOT version " XBOX360PS5_VERSION);
+#if defined(XBOX360PS5_REACH_TEST_TITLE)
+  xbox360ps5::RunNativePriorityProbe();
+#endif
   // Relative paths must resolve to "no such file" rather than a sandbox error.
   if (chdir(XBOX360PS5_STORAGE_ROOT)) Stage("BOOT chdir refused");
   xbox360ps5::ReportPlatformMemory();

@@ -87,8 +87,8 @@ class IoCounter {
   std::atomic<uint64_t> calls_{0},bytes_{0},elapsed_{0},worst_{0},slow_{0},errors_{0};
 };
 inline std::array<IoCounter,static_cast<unsigned>(IoKind::count)> io;
-enum class WorkKind : unsigned { pipeline_create, placeholder_create, pipeline_wait, query_wait, draw_pipeline_wait, count };
-inline constexpr const char* kWorkNames[]={"real-pipeline-create","placeholder-pipeline-create","pipeline-completion-wait","query-completion-wait","draw-pipeline-wait"};
+enum class WorkKind : unsigned { pipeline_create, placeholder_create, pipeline_wait, query_wait, draw_pipeline_wait, pipeline_queue_wait, demand_queue_promote, count };
+inline constexpr const char* kWorkNames[]={"real-pipeline-create","placeholder-pipeline-create","pipeline-completion-wait","query-completion-wait","draw-pipeline-wait","pipeline-queue-wait","demand-queue-promote"};
 inline std::array<IoCounter,static_cast<unsigned>(WorkKind::count)> work;
 class WorkScope {
  public:

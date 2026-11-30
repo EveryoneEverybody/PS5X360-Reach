@@ -3221,7 +3221,7 @@ index 82c7463b6..4b792fe6b 100644
  
   private:
 diff --git a/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc b/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc
-index 0f038e4b0..8510a9c88 100644
+index 0f038e4b0..b37328e58 100644
 --- a/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc
 +++ b/src/xenia/gpu/vulkan/vulkan_pipeline_cache.cc
 @@ -8,6 +8,13 @@
@@ -3296,15 +3296,18 @@ index 0f038e4b0..8510a9c88 100644
    // Clear any pending completion callback (may capture 'this') and reset
    // startup state.
    {
-@@ -821,6 +849,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
+@@ -821,6 +849,10 @@ bool VulkanPipelineCache::ConfigurePipeline(
              tessellation_control_shader;
          creation_arguments.render_pass = render_pass;
          creation_arguments.priority = priority;
 +        PipelineCompletion::Begin(pipeline_pair.second.completion);
++#if defined(XBOX360PS5_PERF_TRACE)
++        creation_arguments.enqueued_us = xbox360ps5::perf::NowUs();
++#endif
          creation_queue_.push(creation_arguments);
        }
        creation_request_cond_.notify_one();
-@@ -854,7 +883,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
+@@ -854,7 +886,7 @@ bool VulkanPipelineCache::ConfigurePipeline(
    return true;
  }
  
@@ -3313,7 +3316,7 @@ index 0f038e4b0..8510a9c88 100644
    if (shader_storage_file_flush_needed_ ||
        pipeline_storage_file_flush_needed_) {
      storage_writer_.RequestFlush(shader_storage_file_flush_needed_,
-@@ -869,6 +898,13 @@ void VulkanPipelineCache::EndSubmission() {
+@@ -869,6 +901,13 @@ void VulkanPipelineCache::EndSubmission() {
      return;
    }
  
@@ -3327,7 +3330,7 @@ index 0f038e4b0..8510a9c88 100644
    if (startup_loading_) {
      // Non-blocking: let background threads work asynchronously.
      creation_request_cond_.notify_one();
-@@ -886,6 +922,9 @@ void VulkanPipelineCache::EndSubmission() {
+@@ -886,6 +925,9 @@ void VulkanPipelineCache::EndSubmission() {
      }
      if (await_creation_completion_event) {
        creation_request_cond_.notify_one();
@@ -3337,7 +3340,7 @@ index 0f038e4b0..8510a9c88 100644
        xe::threading::Wait(creation_completion_event_.get(), false);
      }
    }
-@@ -902,6 +941,22 @@ bool VulkanPipelineCache::IsCreatingPipelines() {
+@@ -902,6 +944,43 @@ bool VulkanPipelineCache::IsCreatingPipelines() {
    return !creation_queue_.empty() || creation_threads_busy_ != 0;
  }
  
@@ -3345,6 +3348,27 @@ index 0f038e4b0..8510a9c88 100644
 +  using Status = PipelineCompletion::Status;
 +  auto status = pipeline.completion.load(std::memory_order_acquire);
 +  if (status == Status::kPending) {
++    // The command processor can wait for only one draw at a time.
++    // Promote the matching pending job, not every background pipeline.
++    // If the worker already owns it, promotion finds nothing.
++    {
++      std::lock_guard<std::mutex> lock(creation_request_lock_);
++      using Promotion = decltype(creation_queue_)::Promotion;
++#if defined(XBOX360PS5_PERF_TRACE)
++      const auto started = xbox360ps5::perf::NowUs();
++#endif
++      const auto result = creation_queue_.Promote([&](const auto& job) {
++        return &job.pipeline->second == &pipeline;
++      });
++#if defined(XBOX360PS5_PERF_TRACE)
++      if (result == Promotion::kPromoted) {
++        xbox360ps5::perf::work[static_cast<unsigned>(
++            xbox360ps5::perf::WorkKind::demand_queue_promote)].Add(
++                0, xbox360ps5::perf::NowUs()-started, true);
++      }
++#endif
++      if (result != Promotion::kNotQueued) creation_request_cond_.notify_one();
++    }
 +#if defined(XBOX360PS5_PERF_TRACE)
 +    xbox360ps5::perf::WorkScope timing(
 +        xbox360ps5::perf::WorkKind::draw_pipeline_wait);
@@ -3360,7 +3384,7 @@ index 0f038e4b0..8510a9c88 100644
  void VulkanPipelineCache::AwaitPipelineCompletion() {
    if (creation_threads_.empty()) {
      return;
-@@ -920,6 +975,9 @@ void VulkanPipelineCache::AwaitPipelineCompletion() {
+@@ -920,6 +999,9 @@ void VulkanPipelineCache::AwaitPipelineCompletion() {
  
    if (await_creation_completion_event) {
      creation_request_cond_.notify_one();
@@ -3370,9 +3394,17 @@ index 0f038e4b0..8510a9c88 100644
      xe::threading::Wait(creation_completion_event_.get(), false);
    }
  }
-@@ -940,22 +998,22 @@ void VulkanPipelineCache::CreationThread() {
+@@ -939,23 +1021,30 @@ void VulkanPipelineCache::CreationThread() {
+       creation_queue_.pop();
        ++creation_threads_busy_;
      }
++#if defined(XBOX360PS5_PERF_TRACE)
++    if (creation_arguments.enqueued_us) {
++      xbox360ps5::perf::work[static_cast<unsigned>(
++          xbox360ps5::perf::WorkKind::pipeline_queue_wait)].Add(
++              0, xbox360ps5::perf::NowUs()-creation_arguments.enqueued_us, true);
++    }
++#endif
  
 -    if (!EnsureShadersTranslated(creation_arguments.vertex_shader,
 -                                 creation_arguments.pixel_shader)) {
@@ -3405,7 +3437,7 @@ index 0f038e4b0..8510a9c88 100644
  
      {
        std::unique_lock<std::mutex> lock(creation_request_lock_);
-@@ -3219,8 +3277,18 @@ bool VulkanPipelineCache::EnsurePipelineCreated(
+@@ -3219,8 +3308,18 @@ bool VulkanPipelineCache::EnsurePipelineCreated(
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
    VkPipeline pipeline;
@@ -3425,7 +3457,7 @@ index 0f038e4b0..8510a9c88 100644
    if (result != VK_SUCCESS) {
      if (creation_arguments.pixel_shader) {
        XELOGE(
-@@ -3316,6 +3384,10 @@ void VulkanPipelineCache::ProcessDeferredDestructions() {
+@@ -3316,6 +3415,10 @@ void VulkanPipelineCache::ProcessDeferredDestructions() {
  void VulkanPipelineCache::InitializeShaderStorage(
      const std::filesystem::path& cache_root, uint32_t title_id, bool blocking,
      std::function<void()> completion_callback) {
@@ -3436,7 +3468,7 @@ index 0f038e4b0..8510a9c88 100644
    ShutdownShaderStorage();
  
    shader_storage_title_id_ = title_id;
-@@ -3397,21 +3469,52 @@ void VulkanPipelineCache::InitializeShaderStorage(
+@@ -3397,21 +3500,52 @@ void VulkanPipelineCache::InitializeShaderStorage(
  
    // Try to load existing VkPipelineCache data.
    std::vector<uint8_t> pipeline_cache_data;
@@ -3489,7 +3521,7 @@ index 0f038e4b0..8510a9c88 100644
    // Recreate the VkPipelineCache with the loaded data.
    if (vk_pipeline_cache_ != VK_NULL_HANDLE) {
      dfn.vkDestroyPipelineCache(device, vk_pipeline_cache_, nullptr);
-@@ -3435,6 +3538,31 @@ void VulkanPipelineCache::InitializeShaderStorage(
+@@ -3435,6 +3569,31 @@ void VulkanPipelineCache::InitializeShaderStorage(
                                &vk_pipeline_cache_);
    }
  
@@ -3521,15 +3553,18 @@ index 0f038e4b0..8510a9c88 100644
    // Create pipelines from stored descriptions.
    if (!pipeline_stored_descriptions.empty()) {
      uint64_t pipeline_creation_start = xe::Clock::QueryHostTickCount();
-@@ -3606,6 +3734,7 @@ void VulkanPipelineCache::InitializeShaderStorage(
+@@ -3606,6 +3765,10 @@ void VulkanPipelineCache::InitializeShaderStorage(
              tessellation_control_shader;
          creation_arguments.render_pass = render_pass;
          creation_arguments.priority = priority;
 +        PipelineCompletion::Begin(pipeline_pair.second.completion);
++#if defined(XBOX360PS5_PERF_TRACE)
++        creation_arguments.enqueued_us = xbox360ps5::perf::NowUs();
++#endif
          creation_queue_.push(creation_arguments);
          creation_request_cond_.notify_one();
        } else {
-@@ -3683,7 +3812,21 @@ void VulkanPipelineCache::InitializeShaderStorage(
+@@ -3683,7 +3846,21 @@ void VulkanPipelineCache::InitializeShaderStorage(
    }
  }
  
@@ -3551,7 +3586,7 @@ index 0f038e4b0..8510a9c88 100644
    // Save VkPipelineCache to disk before shutting down storage.
    if (vk_pipeline_cache_ != VK_NULL_HANDLE &&
        !vk_pipeline_cache_path_.empty()) {
-@@ -3699,6 +3842,12 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+@@ -3699,6 +3876,12 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
        std::vector<uint8_t> cache_data(cache_size);
        if (dfn.vkGetPipelineCacheData(device, vk_pipeline_cache_, &cache_size,
                                       cache_data.data()) == VK_SUCCESS) {
@@ -3564,7 +3599,7 @@ index 0f038e4b0..8510a9c88 100644
          if (FILE* cache_file =
                  xe::filesystem::OpenFile(vk_pipeline_cache_path_, "wb")) {
            fwrite(cache_data.data(), 1, cache_size, cache_file);
-@@ -3708,6 +3857,7 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
+@@ -3708,6 +3891,7 @@ void VulkanPipelineCache::ShutdownShaderStorage() {
        }
      }
    }
@@ -8889,14 +8924,15 @@ index 48ab1a620..588efd8b5 100644
    } else {
      return X_STATUS_END_OF_FILE;
 diff --git a/src/xenia/gpu/vulkan/vulkan_pipeline_cache.h b/src/xenia/gpu/vulkan/vulkan_pipeline_cache.h
-index 15044536f..15d86ac1d 100644
+index 15044536f..26f8403ed 100644
 --- a/src/xenia/gpu/vulkan/vulkan_pipeline_cache.h
 +++ b/src/xenia/gpu/vulkan/vulkan_pipeline_cache.h
-@@ -35,11 +35,14 @@
+@@ -35,11 +35,15 @@
  #include "xenia/gpu/registers.h"
  #include "xenia/gpu/shader_storage.h"
  #include "xenia/gpu/spirv_shader_translator.h"
 +#include "xenia/gpu/vulkan/pipeline_completion.h"
++#include "xenia/gpu/vulkan/demand_pipeline_queue.h"
  #include "xenia/gpu/vulkan/vulkan_render_target_cache.h"
  #include "xenia/gpu/vulkan/vulkan_shader.h"
  #include "xenia/gpu/xenos.h"
@@ -8907,7 +8943,7 @@ index 15044536f..15d86ac1d 100644
  namespace xe {
  namespace gpu {
  namespace vulkan {
-@@ -69,6 +72,7 @@ class VulkanPipelineCache {
+@@ -69,6 +73,7 @@ class VulkanPipelineCache {
      // When true, the current pipeline uses a placeholder pixel shader and
      // the real pipeline is being compiled in the background.
      std::atomic<bool> is_placeholder{false};
@@ -8915,7 +8951,7 @@ index 15044536f..15d86ac1d 100644
  
      Pipeline(const PipelineLayoutProvider* pipeline_layout_provider)
          : pipeline_layout(pipeline_layout_provider) {}
-@@ -77,14 +81,16 @@ class VulkanPipelineCache {
+@@ -77,14 +82,16 @@ class VulkanPipelineCache {
      Pipeline(const Pipeline& other)
          : pipeline(other.pipeline.load(std::memory_order_acquire)),
            pipeline_layout(other.pipeline_layout),
@@ -8934,7 +8970,7 @@ index 15044536f..15d86ac1d 100644
      }
  
      // Deleted copy assignment to prevent accidental copying
-@@ -111,8 +117,10 @@ class VulkanPipelineCache {
+@@ -111,8 +118,10 @@ class VulkanPipelineCache {
        const std::filesystem::path& cache_root, uint32_t title_id, bool blocking,
        std::function<void()> completion_callback = nullptr);
    void ShutdownShaderStorage();
@@ -8946,7 +8982,22 @@ index 15044536f..15d86ac1d 100644
    bool IsCreatingPipelines();
    // Waits for any pipeline creation needed by the current draw path to finish
    // before state is consumed. This was added so strict ZPD query paths stop
-@@ -513,12 +521,13 @@ class VulkanPipelineCache {
+@@ -310,6 +319,7 @@ class VulkanPipelineCache {
+     // Priority for async compilation (higher = compiled sooner).
+     // Pipelines that write to visible render targets get higher priority.
+     uint8_t priority = 0;
++    uint64_t enqueued_us = 0;
+   };
+ 
+   // Comparator for priority queue - higher priority first.
+@@ -507,18 +517,17 @@ class VulkanPipelineCache {
+   // evicted as games have a finite set that should all remain cached for
+   // performance. Higher priority pipelines (those writing to visible RTs)
+   // are compiled first.
+-  std::priority_queue<PipelineCreationArguments,
+-                      std::vector<PipelineCreationArguments>,
+-                      PipelineCreationPriorityCompare>
++  DemandPipelineQueue<PipelineCreationArguments, PipelineCreationPriorityCompare>
        creation_queue_;
    std::mutex creation_request_lock_;
    std::condition_variable creation_request_cond_;
@@ -9077,3 +9128,48 @@ index b039cda46..14d464f34 100644
    TestHeap h(0x80000000, 0x44000, 0x1000);
  
    // Allocate 16 x 4-page blocks (uses 64 of 68 pages).
+diff --git a/src/xenia/gpu/vulkan/demand_pipeline_queue.h b/src/xenia/gpu/vulkan/demand_pipeline_queue.h
+new file mode 100644
+index 000000000..78d10a424
+--- /dev/null
++++ b/src/xenia/gpu/vulkan/demand_pipeline_queue.h
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#pragma once
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <queue>
++#include <utility>
++#include <vector>
++
++namespace xe::gpu::vulkan {
++
++// Caller serializes all operations with its existing queue lock. No
++// additional allocations, duplicate jobs, or work preemption are needed.
++// A blocked draw promotes a single matching queued job. Locate it once,
++// then repair just its ancestor path in the existing max-heap.
++template<class Job,class Compare>
++class DemandPipelineQueue
++    : public std::priority_queue<Job,std::vector<Job>,Compare> {
++ public:
++  enum class Promotion { kNotQueued, kAlreadyFirst, kPromoted };
++  template<class Match>
++  Promotion Promote(Match match) {
++    auto it=std::find_if(this->c.begin(),this->c.end(),match);
++    if(it==this->c.end()) return Promotion::kNotQueued;
++    size_t index=static_cast<size_t>(it-this->c.begin());
++    if(!index) return Promotion::kAlreadyFirst;
++    this->c[index].priority=UINT8_MAX;
++    // The demand is unique (one command processor). If priorities tie at
++    // 255, put this explicitly requested job first.
++    while(index) {
++      size_t parent=(index-1)/2;
++      std::swap(this->c[index],this->c[parent]);
++      index=parent;
++    }
++    return Promotion::kPromoted;
++  }
++};
++
++}  // namespace xe::gpu::vulkan
