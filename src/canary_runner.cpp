@@ -23,6 +23,7 @@
 #include "xbox360ps5/heap_range_check.hpp"
 #include "xbox360ps5/streaming_io_check.hpp"
 #include "xbox360ps5/staged_map_read_check.hpp"
+#include "xbox360ps5/vfs_lifetime_check.hpp"
 #include "xbox360ps5/agent_trace_json.hpp"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
@@ -185,6 +186,10 @@ int main(int argc, char** argv) {
     check(pad->GetState(0,&state)==0 && !uint16_t(state.gamepad.buttons),"cancel releases pulse");
     std::printf("AGENT INPUT %u/%u PASS\n",passed,total);
     xe::FlushLog();std::fflush(stdout);std::_Exit(passed==total?0:1);
+  }
+  if (std::getenv("XBOX360PS5_CHECK_VFS_LIFETIME")) {
+    const int result=xbox360ps5::CheckVfsLifetime(emulator,root);
+    xe::FlushLog();std::fflush(stdout);std::_Exit(result);
   }
   if (std::getenv("XBOX360PS5_CHECK_STAGED_MAP_READ")) {
     const int result=xbox360ps5::CheckStagedMapRead(emulator,root);

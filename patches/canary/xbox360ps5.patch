@@ -5348,7 +5348,7 @@ index e4ddfca3b..05026e639 100644
    auto* display_window = emulator->display_window();
    auto* imgui_drawer = emulator->imgui_drawer();
 diff --git a/src/xenia/kernel/xboxkrnl/xboxkrnl_io.cc b/src/xenia/kernel/xboxkrnl/xboxkrnl_io.cc
-index 2e6ecf539..87a3a5b68 100644
+index 2e6ecf539..690eb3586 100644
 --- a/src/xenia/kernel/xboxkrnl/xboxkrnl_io.cc
 +++ b/src/xenia/kernel/xboxkrnl/xboxkrnl_io.cc
 @@ -8,6 +8,12 @@
@@ -5364,7 +5364,28 @@ index 2e6ecf539..87a3a5b68 100644
  #include "xenia/kernel/info/file.h"
  #include "xenia/kernel/kernel_state.h"
  #include "xenia/kernel/util/shim_utils.h"
-@@ -660,6 +666,20 @@ dword_result_t NtDeviceIoControlFile_entry(
+@@ -58,6 +64,7 @@ dword_result_t NtCreateFile_entry(lpdword_t handle_out, dword_t desired_access,
+       kernel_memory()->TranslateVirtual<X_ANSI_STRING*>(object_attrs->name_ptr);
+ 
+   vfs::Entry* root_entry = nullptr;
++  object_ref<XFile> root_file;
+ 
+   // Compute path, possibly attrs relative.
+   auto target_path = util::TranslateAnsiPath(kernel_memory(), object_name);
+@@ -69,9 +76,10 @@ dword_result_t NtCreateFile_entry(lpdword_t handle_out, dword_t desired_access,
+ 
+   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
+       object_attrs->root_directory != 0) {
+-    auto root_file = kernel_state()->object_table()->LookupObject<XFile>(
++    // Keep the root file reference through the full relative-path open.
++    root_file = kernel_state()->object_table()->LookupObject<XFile>(
+         object_attrs->root_directory);
+-    assert_not_null(root_file);
++    if(!root_file)return X_STATUS_INVALID_HANDLE;
+     assert_true(root_file->type() == XObject::Type::File);
+ 
+     root_entry = root_file->entry();
+@@ -660,6 +668,20 @@ dword_result_t NtDeviceIoControlFile_entry(
      dword_t apc_context, pointer_t<X_IO_STATUS_BLOCK> io_status_block,
      dword_t io_control_code, lpvoid_t input_buffer, dword_t input_buffer_len,
      lpvoid_t output_buffer, dword_t output_buffer_len) {
@@ -5385,7 +5406,7 @@ index 2e6ecf539..87a3a5b68 100644
    // Called by XMountUtilityDrive cache-mounting code
    // (checks if the returned values look valid, values below seem to pass the
    // checks)
-@@ -872,6 +892,28 @@ void IoDeleteDevice_entry(pointer_t<X_DEVICE_OBJECT> device_ptr,
+@@ -872,6 +894,28 @@ void IoDeleteDevice_entry(pointer_t<X_DEVICE_OBJECT> device_ptr,
  
  DECLARE_XBOXKRNL_EXPORT1(IoDeleteDevice, kFileSystem, kStub);
  
@@ -8991,13 +9012,14 @@ index 70c2c91d6..5c9b79dc3 100644
    }
  
 diff --git a/src/xenia/vfs/devices/host_path_file.cc b/src/xenia/vfs/devices/host_path_file.cc
-index 48ab1a620..588efd8b5 100644
+index 48ab1a620..119be5ee9 100644
 --- a/src/xenia/vfs/devices/host_path_file.cc
 +++ b/src/xenia/vfs/devices/host_path_file.cc
-@@ -10,6 +10,10 @@
+@@ -10,6 +10,11 @@
  #include "xenia/vfs/devices/host_path_file.h"
  
  #include "xenia/vfs/devices/host_path_entry.h"
++#include "xenia/vfs/host_path_open_lifetime.h"
 +#if defined(XBOX360PS5_PERF_TRACE)
 +#include "xbox360ps5/perf_trace.hpp"
 +#include "xenia/vfs/device.h"
@@ -9005,7 +9027,35 @@ index 48ab1a620..588efd8b5 100644
  
  namespace xe {
  namespace vfs {
-@@ -35,8 +39,21 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
+@@ -17,14 +22,22 @@ namespace vfs {
+ HostPathFile::HostPathFile(
+     uint32_t file_access, HostPathEntry* entry,
+     std::unique_ptr<xe::filesystem::FileHandle> file_handle)
+-    : File(file_access, entry), file_handle_(std::move(file_handle)) {}
++    : File(file_access, entry), file_handle_(std::move(file_handle)) {
++  auto lock=xe::global_critical_region::AcquireDirect();
++  host_path_lifetime::Retain(entry_);
++}
+ 
+-HostPathFile::~HostPathFile() = default;
++HostPathFile::~HostPathFile() {
++  // Close the native descriptor before the final deletion (also required
++  // on hosts where open descriptors prevent deletion). The entry remains
++  // pinned until the serialized release below.
++  file_handle_.reset();
++  auto lock=xe::global_critical_region::AcquireDirect();
++  if(entry_)host_path_lifetime::Release(entry_);
++  entry_=nullptr;
++}
+ 
+ void HostPathFile::Destroy() {
+-  if (entry_ && entry_->delete_on_close()) {
+-    entry()->Delete();
+-  }
+   delete this;
+ }
+ 
+@@ -35,8 +48,21 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
      return X_STATUS_ACCESS_DENIED;
    }
  
@@ -9029,7 +9079,7 @@ index 48ab1a620..588efd8b5 100644
      return X_STATUS_SUCCESS;
    } else {
      return X_STATUS_END_OF_FILE;
-@@ -51,8 +68,21 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer,
+@@ -51,8 +77,21 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer,
      return X_STATUS_ACCESS_DENIED;
    }
  
@@ -9558,3 +9608,243 @@ index 000000000..17d452321
 +};
 +inline AgentExportTrace agent_export_trace;
 +}
+diff --git a/src/xenia/vfs/host_path_open_lifetime.h b/src/xenia/vfs/host_path_open_lifetime.h
+new file mode 100644
+index 000000000..fbb45c25a
+--- /dev/null
++++ b/src/xenia/vfs/host_path_open_lifetime.h
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#pragma once
++#include "xenia/vfs/entry.h"
++#include <map>
++
++namespace xe::vfs::host_path_lifetime {
++
++// Every call is serialized by the existing recursive global critical region.
++// The tree still owns Entries. An open HostPathFile is a pin on its entry
++// and all ancestors: explicit deletion/unmount cannot invalidate them.
++// Only live entries are stored; no per-read bookkeeping or retired tree.
++inline std::map<const Entry*, size_t>& OpenReferences() {
++  static std::map<const Entry*, size_t> refs;
++  return refs;
++}
++inline bool HasOpenSubtree(const Entry* root) {
++  for (const auto& [entry, count] : OpenReferences()) {
++    for (auto* ancestor=entry; ancestor; ancestor=ancestor->parent())
++      if (ancestor==root) return true;
++  }
++  return false;
++}
++inline bool HasOpenDevice(const Device* device) {
++  for (const auto& [entry, count] : OpenReferences())
++    if (entry->device()==device) return true;
++  return false;
++}
++inline bool PendingInPath(const Entry* entry) {
++  for (auto* p=entry; p; p=p->parent())
++    if (p->delete_on_close()) return true;
++  return false;
++}
++inline void Retain(Entry* entry) {
++  ++OpenReferences()[entry];
++}
++inline void Release(Entry* entry) {
++  auto& refs=OpenReferences();
++  auto it=refs.find(entry);
++  assert_true(it!=refs.end() && it->second);
++  if(it==refs.end() || !it->second)return;
++  if(--it->second==0)refs.erase(it);
++  // A directory marked pending may outlive its own last handle because
++  // a child is open. Retire the outermost eligible pending entry only
++  // after all descendant handles have gone away. Never use it after Delete.
++  Entry* pending=nullptr;
++  for(auto* p=entry;p && p->parent();p=p->parent()) {
++    if(p->delete_on_close() && !HasOpenSubtree(p))pending=p;
++  }
++  if(pending)pending->Delete();
++}
++}
+diff --git a/src/xenia/vfs/devices/host_path_entry.cc b/src/xenia/vfs/devices/host_path_entry.cc
+index 41f74df69..6ba60b388 100644
+--- a/src/xenia/vfs/devices/host_path_entry.cc
++++ b/src/xenia/vfs/devices/host_path_entry.cc
+@@ -18,6 +18,7 @@
+ #include "xenia/vfs/device.h"
+ #include "xenia/vfs/devices/host_path_device.h"
+ #include "xenia/vfs/devices/host_path_file.h"
++#include "xenia/vfs/host_path_open_lifetime.h"
+ 
+ namespace xe {
+ namespace vfs {
+@@ -54,6 +55,11 @@ HostPathEntry* HostPathEntry::Create(Device* device, Entry* parent,
+ }
+ 
+ X_STATUS HostPathEntry::Open(uint32_t desired_access, File** out_file) {
++  auto lock=global_critical_region_.Acquire();
++  *out_file=nullptr;
++  if(host_path_lifetime::PendingInPath(this)) {
++    return static_cast<X_STATUS>(0xC0000056u); // STATUS_DELETE_PENDING
++  }
+   if (is_read_only() && (desired_access & (FileAccess::kFileWriteData |
+                                            FileAccess::kFileAppendData))) {
+     XELOGE("Attempting to open file for write access on read-only device");
+diff --git a/src/xenia/vfs/entry.cc b/src/xenia/vfs/entry.cc
+index 90d6b5c96..af09b588a 100644
+--- a/src/xenia/vfs/entry.cc
++++ b/src/xenia/vfs/entry.cc
+@@ -14,6 +14,7 @@
+ #include "xenia/base/filesystem.h"
+ #include "xenia/base/string.h"
+ #include "xenia/vfs/device.h"
++#include "xenia/vfs/host_path_open_lifetime.h"
+ 
+ namespace xe {
+ namespace vfs {
+@@ -89,7 +90,7 @@ Entry* Entry::IterateChildren(const xe::filesystem::WildcardEngine& engine,
+ 
+ Entry* Entry::CreateEntry(const std::string_view name, uint32_t attributes) {
+   auto global_lock = global_critical_region_.Acquire();
+-  if (is_read_only()) {
++  if (is_read_only() || host_path_lifetime::PendingInPath(this)) {
+     return nullptr;
+   }
+   if (GetChild(name)) {
+@@ -111,25 +112,24 @@ bool Entry::Delete(Entry* entry) {
+   if (is_read_only()) {
+     return false;
+   }
+-  if (entry->parent() != this) {
++  // Validate tree ownership before dereferencing the candidate. A live
++  // host file anywhere below it prevents both unlink and entry destruction.
++  auto it=std::ranges::find_if(children_,[&](const auto& child) {
++    return child.get()==entry;
++  });
++  if(it==children_.end() || host_path_lifetime::HasOpenSubtree(entry))
+     return false;
+-  }
+   if (!DeleteEntryInternal(entry)) {
+     return false;
+   }
+-  for (auto it = children_.begin(); it != children_.end(); ++it) {
+-    if (it->get() == entry) {
+-      children_.erase(it);
+-      break;
+-    }
+-  }
++  children_.erase(it);
+   Touch();
+   return true;
+ }
+ 
+ bool Entry::Delete() {
+-  assert_not_null(parent_);
+-  return parent_->Delete(this);
++  auto global_lock=global_critical_region_.Acquire();
++  return parent_ && parent_->Delete(this);
+ }
+ 
+ void Entry::Touch() {
+@@ -137,6 +137,7 @@ void Entry::Touch() {
+ }
+ 
+ void Entry::Rename(const std::filesystem::path file_path) {
++  auto global_lock=global_critical_region_.Acquire();
+   // Store the string to ensure string_views from split_path remain valid
+   const std::string path_str = xe::path_to_utf8(file_path);
+   std::vector<std::string_view> path_parts = xe::utf8::split_path(path_str);
+diff --git a/src/xenia/vfs/virtual_file_system.cc b/src/xenia/vfs/virtual_file_system.cc
+index 816a0d921..cefe404af 100644
+--- a/src/xenia/vfs/virtual_file_system.cc
++++ b/src/xenia/vfs/virtual_file_system.cc
+@@ -12,6 +12,7 @@
+ #include "xenia/vfs/devices/xcontent_container_device.h"
+ 
+ #include "devices/host_path_entry.h"
++#include "xenia/vfs/host_path_open_lifetime.h"
+ #include "xenia/base/literals.h"
+ #include "xenia/base/logging.h"
+ #include "xenia/base/string.h"
+@@ -44,6 +45,10 @@ bool VirtualFileSystem::UnregisterDevice(const std::string_view path) {
+   auto global_lock = global_critical_region_.Acquire();
+   for (auto it = devices_.begin(); it != devices_.end(); ++it) {
+     if ((*it)->mount_path() == path) {
++      if(host_path_lifetime::HasOpenDevice(it->get())) {
++        XELOGW("Cannot unregister device with open host file references: {}",path);
++        return false;
++      }
+       XELOGD("Unregistered device: {}", (*it)->mount_path());
+       devices_.erase(it);
+       return true;
+@@ -157,6 +162,7 @@ Entry* VirtualFileSystem::ResolvePath(const std::string_view path) {
+ 
+ Entry* VirtualFileSystem::CreatePath(const std::string_view path,
+                                      uint32_t attributes) {
++  auto global_lock=global_critical_region_.Acquire();
+   // Create all required directories recursively.
+   auto path_parts = xe::utf8::split_path(path);
+   if (path_parts.empty()) {
+@@ -185,6 +191,7 @@ Entry* VirtualFileSystem::CreatePath(const std::string_view path,
+ }
+ 
+ bool VirtualFileSystem::DeletePath(const std::string_view path) {
++  auto global_lock=global_critical_region_.Acquire();
+   auto entry = ResolvePath(path);
+   if (!entry) {
+     return false;
+@@ -203,6 +210,12 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry,
+                                      uint32_t desired_access, bool is_directory,
+                                      bool is_non_directory, File** out_file,
+                                      FileAction* out_action) {
++  // Keep lookup, disposition processing and publication of the open reference
++  // in one tree transaction. Other threads cannot delete the raw entry
++  // between ResolvePath/GetChild and HostPathEntry::Open.
++  auto global_lock=global_critical_region_.Acquire();
++  *out_file=nullptr;
++  *out_action=FileAction::kDoesNotExist;
+   // TODO(gibbed): should 'is_directory' remain as a bool or should it be
+   // flipped to a generic FileAttributeFlags?
+ 
+@@ -237,6 +250,9 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry,
+     entry = !root_entry ? ResolvePath(path) : root_entry->GetChild(path);
+   }
+ 
++  if(host_path_lifetime::PendingInPath(parent_entry) ||
++     host_path_lifetime::PendingInPath(entry))
++    return static_cast<X_STATUS>(0xC0000056u); // STATUS_DELETE_PENDING
+   if (entry) {
+     if (entry->attributes() & kFileAttributeDirectory && is_non_directory) {
+       return X_STATUS_FILE_IS_A_DIRECTORY;
+@@ -251,8 +267,9 @@ X_STATUS VirtualFileSystem::OpenFile(Entry* root_entry,
+         auto const file_path = host_path->host_path() / entry->name();
+ 
+         if (!std::filesystem::exists(file_path)) {
+-          // Remove cached entry
+-          entry->Delete();
++          // Do not discard/recreate an entry whose existing handles still
++          // own it, even if the file disappeared externally.
++          if(!entry->Delete())return X_STATUS_ACCESS_DENIED;
+           entry = nullptr;
+         }
+       }
+diff --git a/src/xenia/kernel/xboxkrnl/xboxkrnl_io_info.cc b/src/xenia/kernel/xboxkrnl/xboxkrnl_io_info.cc
+index b10c312a4..4785eb726 100644
+--- a/src/xenia/kernel/xboxkrnl/xboxkrnl_io_info.cc
++++ b/src/xenia/kernel/xboxkrnl/xboxkrnl_io_info.cc
+@@ -245,7 +245,15 @@ dword_result_t NtSetInformationFile_entry(
+     case XFileDispositionInformation: {
+       auto info = info_ptr.as<X_FILE_DISPOSITION_INFORMATION*>();
+       bool delete_on_close = info->delete_file ? true : false;
+-      file->entry()->SetForDeletion(static_cast<bool>(info->delete_file));
++      {
++        auto lock=xe::global_critical_region::AcquireDirect();
++        auto* entry=file->entry();
++        if(delete_on_close && (!entry->parent() || entry->is_read_only())) {
++          result=X_STATUS_ACCESS_DENIED;
++          break;
++        }
++        entry->SetForDeletion(delete_on_close);
++      }
+       out_length = 0;
+       XELOGW("NtSetInformationFile set deleting flag for {} on close to: {}",
+              file->name(), delete_on_close);
