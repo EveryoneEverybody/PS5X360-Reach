@@ -23,6 +23,7 @@
 #include "xbox360ps5/heap_range_check.hpp"
 #include "xbox360ps5/streaming_io_check.hpp"
 #include "xbox360ps5/staged_map_read_check.hpp"
+#include "xbox360ps5/agent_trace_json.hpp"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
@@ -155,6 +156,36 @@ int main(int argc, char** argv) {
   std::printf("RUNNER SETUP %08x\n", unsigned(status));
   if (status) return 1;
   if (!xbox360ps5::MountUtilityCache(*emulator.file_system(), root)) return 7;
+  if (std::getenv("XBOX360PS5_CHECK_AGENT_INPUT")) {
+    using namespace std::chrono_literals;
+    xbox360ps5::PadSample sample;
+    xe::hid::X_INPUT_STATE state{};
+    unsigned passed=0,total=0;
+    const auto check=[&](bool ok,const char* text){
+      ++total;passed+=ok;std::printf("%s: %s\n",ok?"PASS":"FAIL",text);
+    };
+    pad->Submit(sample);
+    check(!pad->BeginAgentPulse(0x100000,100),"system/guide mask rejected");
+    check(!pad->BeginAgentPulse(0x4000,1001),"overlong pulse rejected");
+    check(pad->BeginAgentPulse(0x4000,80),"virtual A pulse admitted");
+    check(pad->GetState(0,&state)==0 &&
+          uint16_t(state.gamepad.buttons)==xe::hid::X_INPUT_GAMEPAD_A,"guest A visible");
+    check(!pad->BeginAgentPulse(0x2000,80),"overlap refused");
+    std::this_thread::sleep_for(120ms);
+    check(pad->GetState(0,&state)==0 && !uint16_t(state.gamepad.buttons),
+          "expired pulse releases without frontend Submit");
+    check(pad->BeginAgentPulse(0x2000,500),"second pulse");
+    sample.connected=true;sample.buttons=0x4000;pad->Submit(sample);
+    check(pad->GetState(0,&state)==0 &&
+          uint16_t(state.gamepad.buttons)==xe::hid::X_INPUT_GAMEPAD_A,"physical input cancels agent pulse");
+    check(!pad->BeginAgentPulse(0x2000,100),"physical input wins admission");
+    sample.buttons=0;pad->Submit(sample);
+    check(pad->BeginAgentPulse(0x2000,500),"pulse after manual release");
+    pad->CancelAgentPulse();
+    check(pad->GetState(0,&state)==0 && !uint16_t(state.gamepad.buttons),"cancel releases pulse");
+    std::printf("AGENT INPUT %u/%u PASS\n",passed,total);
+    xe::FlushLog();std::fflush(stdout);std::_Exit(passed==total?0:1);
+  }
   if (std::getenv("XBOX360PS5_CHECK_STAGED_MAP_READ")) {
     const int result=xbox360ps5::CheckStagedMapRead(emulator,root);
     xe::FlushLog();
@@ -269,6 +300,11 @@ int main(int argc, char** argv) {
     std::puts(passed ? "PASS: virtual camera state/version/table, invalid buffers, async depth and guest PPC callback, stop" : "FAIL: virtual camera ABI");
     std::fflush(stdout);
     std::_Exit(passed ? 0 : 25);
+  }
+  const bool agent_trace = std::getenv("XBOX360PS5_CHECK_AGENT_TRACE");
+  if (agent_trace) {
+    const char* filter=std::getenv("XBOX360PS5_AGENT_TRACE_FILTER");
+    xe::kernel::shim::agent_export_trace.Begin(5000,filter?filter:"");
   }
   const auto launched = emulator.LaunchPath(game);
   if (!launched && std::getenv("XBOX360PS5_CHECK_GUEST_PACKAGE")) {
@@ -421,6 +457,11 @@ int main(int argc, char** argv) {
                 (unsigned long long)processor->swap_count());
     if (xbox360ps5::motion::enabled.load()) std::printf("RUNNER MOTION: %s\n", xbox360ps5::motion::Status().c_str());
     std::fflush(stdout);
+  }
+  if (agent_trace) {
+    const auto trace=xe::kernel::shim::agent_export_trace.Stop();
+    std::ofstream(root/"agent-export-trace.json") << xbox360ps5::agent::TraceJson(trace);
+    std::printf("AGENT TRACE %zu events, %llu dropped\n",trace.events.size(),(unsigned long long)trace.dropped);
   }
   xbox360ps5::perf::Report();
   xe::FlushLog();

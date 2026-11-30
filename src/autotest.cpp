@@ -4,6 +4,7 @@
 #include "xbox360ps5/crash_report.hpp"
 #include "xenia/base/logging.h"
 #include "xenia/ui/presenter.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -48,17 +49,31 @@ uint32_t AutoTest::Buttons(double elapsed) const {
   return 0;
 }
 
-void AutoTest::SendShot(const xe::ui::RawImage& image, int index, const std::string& tag) {
-  if (!image.width || !image.height) return;
-  // Half size is enough to judge a picture and keeps the line small.
-  const uint32_t width = image.width / 2, height = image.height / 2;
-  std::vector<uint8_t> pixels(size_t(width) * height * 3);
-  for (uint32_t y = 0; y < height; ++y)
-    for (uint32_t x = 0; x < width; ++x)
-      for (int c = 0; c < 3; ++c)
-        pixels[(size_t(y) * width + x) * 3 + c] = image.data[size_t(y) * 2 * image.stride + size_t(x) * 2 * 4 + c];
+bool AutoTest::EncodeShot(const xe::ui::RawImage& image,std::string& output) {
+  output.clear();
+  if(image.width<2||image.height<2||image.width>8192||image.height>8192||
+     image.stride<size_t(image.width)*4||
+     image.data.size()<size_t(image.height-1)*image.stride+size_t(image.width)*4)
+    return false;
+  const uint32_t step=std::max<uint32_t>({2,(image.width+1279)/1280,(image.height+719)/720});
+  const uint32_t width=image.width/step,height=image.height/step;
+  if(!width||!height)return false;
+  std::vector<uint8_t> pixels(size_t(width)*height*3);
+  for(uint32_t y=0;y<height;++y)
+    for(uint32_t x=0;x<width;++x)
+      for(int c=0;c<3;++c)
+        pixels[(size_t(y)*width+x)*3+c]=image.data[size_t(y)*step*image.stride+size_t(x)*step*4+c];
   std::vector<uint8_t> png;
-  stbi_write_png_to_func(Collect, &png, int(width), int(height), 3, pixels.data(), int(width * 3));
+  if(!stbi_write_png_to_func(Collect,&png,int(width),int(height),3,pixels.data(),int(width*3))||
+     png.empty()||png.size()>4*1024*1024)return false;
+  output.assign(reinterpret_cast<const char*>(png.data()),png.size());
+  return true;
+}
+
+void AutoTest::SendShot(const xe::ui::RawImage& image, int index, const std::string& tag) {
+  std::string bytes;
+  if(!EncodeShot(image,bytes))return;
+  const std::vector<uint8_t> png(bytes.begin(),bytes.end());
   static const char* const digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   std::string line = "[X360] SHOT " + std::to_string(index) + " " + tag + " ";
   for (size_t at = 0; at < png.size(); at += 3) {

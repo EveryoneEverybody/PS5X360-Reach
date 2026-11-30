@@ -4098,10 +4098,28 @@ index 000000000..819b273b9
 +
 +#endif  // XENIA_KERNEL_UTIL_LDI_DECOMPRESSOR_H_
 diff --git a/src/xenia/kernel/util/shim_utils.h b/src/xenia/kernel/util/shim_utils.h
-index 4a243539f..de4b75840 100644
+index 4a243539f..4135783b0 100644
 --- a/src/xenia/kernel/util/shim_utils.h
 +++ b/src/xenia/kernel/util/shim_utils.h
-@@ -564,18 +564,25 @@ struct ExportRegistrerHelper {
+@@ -22,6 +22,7 @@
+ #include "xenia/cpu/ppc/ppc_context.h"
+ #include "xenia/kernel/kernel_flags.h"
+ #include "xenia/kernel/kernel_state.h"
++#include "xenia/kernel/util/agent_export_trace.h"
+ 
+ namespace xe {
+ namespace kernel {
+@@ -544,6 +545,9 @@ struct ExportRegistrerHelper {
+         new cpu::Export(ORDINAL, xe::cpu::Export::Type::kFunction, name, TAGS);
+     struct X {
+       static void Trampoline(PPCContext* ppc_context) {
++        const auto trace_ticket = agent_export_trace.Enter(
++            uint8_t(MODULE), ORDINAL, export_entry->name,
++            ppc_context->thread_id, uint32_t(ppc_context->lr));
+         Param::Init init = {
+             ppc_context,
+             0,
+@@ -564,23 +568,35 @@ struct ExportRegistrerHelper {
              PrintKernelCall(export_entry, params);
            }
          }
@@ -4136,8 +4154,27 @@ index 4a243539f..de4b75840 100644
 +                 export_entry->name, error.what());
 +          ppc_context->r[3] = 0xC0000001u;
          }
++        agent_export_trace.Return(trace_ticket, !std::is_void<R>::value,
++                                  ppc_context->r[3]);
        }
      };
+     struct Y {
+       static void Trampoline(PPCContext* ppc_context) {
++        const auto trace_ticket = agent_export_trace.Enter(
++            uint8_t(MODULE), ORDINAL, export_entry->name,
++            ppc_context->thread_id, uint32_t(ppc_context->lr));
+         Param::Init init = {
+             ppc_context,
+             0,
+@@ -595,6 +611,8 @@ struct ExportRegistrerHelper {
+                                std::make_index_sequence<sizeof...(Ps)>());
+           result.Store(ppc_context);
+         }
++        agent_export_trace.Return(trace_ticket, !std::is_void<R>::value,
++                                  ppc_context->r[3]);
+       }
+     };
+     export_entry->function_data.trampoline = &X::Trampoline;
 diff --git a/src/xenia/kernel/xam/achievement_manager.cc b/src/xenia/kernel/xam/achievement_manager.cc
 index c489a6f19..e8f179459 100644
 --- a/src/xenia/kernel/xam/achievement_manager.cc
@@ -9355,3 +9392,125 @@ index 442750cfe..eb5c3da00 100644
    return result;
  }
  
+diff --git a/src/xenia/kernel/util/agent_export_trace.h b/src/xenia/kernel/util/agent_export_trace.h
+new file mode 100644
+index 000000000..17d452321
+--- /dev/null
++++ b/src/xenia/kernel/util/agent_export_trace.h
+@@ -0,0 +1,116 @@
++// SPDX-License-Identifier: BSD-3-Clause
++#pragma once
++#include <array>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <mutex>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace xe::kernel::shim {
++// Bounded export entry/return trace. Disabled calls do one relaxed atomic
++// load. Enabled producers never wait for the owner and never allocate.
++class AgentExportTrace {
++ public:
++  static constexpr size_t kCapacity=8192;
++  struct Event {
++    uint64_t time=0,call=0,result=0;
++    uint32_t thread=0,lr=0;
++    uint16_t ordinal=0;
++    uint8_t module=0;
++    bool returned=false,result_valid=false;
++    const char* name=nullptr; // export names have static lifetime
++  };
++  struct Ticket {uint64_t generation=0;size_t index=0;};
++  struct Capture {
++    uint64_t started=0,deadline=0,stopped=0,dropped=0;
++    std::string filter;
++    bool saturated=false;
++    std::vector<Event> events;
++  };
++  static uint64_t NowUs() {
++    return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count());
++  }
++  bool Begin(unsigned ms,std::string filter={}) {
++    if(ms<100||ms>5000)return false;
++    std::lock_guard lock(mutex_);
++    if(capturing_)return false;
++    capturing_=true;saturated_=false;
++    filter_=std::move(filter);count_=0;sequence_=0;
++    filter_hash_.store(filter_.empty()?0:Hash(filter_),std::memory_order_relaxed);
++    // Drops count only attempted records during the active capture.
++    dropped_.store(0,std::memory_order_relaxed);
++    started_=NowUs();deadline_.store(started_+uint64_t(ms)*1000,std::memory_order_relaxed);
++    active_.store(++generation_,std::memory_order_release);
++    return true;
++  }
++  Ticket Enter(uint8_t module,uint16_t ordinal,const char* name,uint32_t thread,uint32_t lr) {
++    const auto generation=active_.load(std::memory_order_acquire);
++    if(!generation)return {};
++    const auto filter=filter_hash_.load(std::memory_order_relaxed);
++    if(filter&&Hash(name)!=filter)return {};
++    const auto now=NowUs();
++    if(now>=deadline_.load(std::memory_order_relaxed))return {};
++    std::unique_lock lock(mutex_,std::try_to_lock);
++    if(!lock) {Drop(generation);return {};}
++    if(active_.load(std::memory_order_relaxed)!=generation || now>=deadline_.load())return {};
++    if(!filter_.empty() && filter_!=name)return {};
++    const auto index=count_++;
++    events_[index]={now,++sequence_,0,thread,lr,ordinal,module,false,false,name};
++    SaturateIfFull();
++    return {generation,index};
++  }
++  void Return(Ticket ticket,bool valid,uint64_t r3) {
++    if(!ticket.generation||active_.load(std::memory_order_acquire)!=ticket.generation)return;
++    const auto now=NowUs();
++    if(now>=deadline_.load(std::memory_order_relaxed))return;
++    std::unique_lock lock(mutex_,std::try_to_lock);
++    if(!lock){Drop(ticket.generation);return;}
++    if(active_.load()!=ticket.generation || now>=deadline_.load())return;
++    if(ticket.index>=count_)return;
++    auto e=events_[ticket.index];
++    e.time=now;e.returned=true;e.result_valid=valid;e.result=r3;
++    events_[count_++]=e;
++    SaturateIfFull();
++  }
++  bool Due()const {
++    // Called only by the capture owner; saturation ends admission early.
++    return capturing_ && (!active_.load(std::memory_order_acquire) ||
++                          NowUs()>=deadline_.load(std::memory_order_relaxed));
++  }
++  Capture Stop() {
++    std::lock_guard lock(mutex_);
++    active_.store(0,std::memory_order_release);
++    capturing_=false;
++    return {started_,deadline_.load(),NowUs(),dropped_.load(),filter_,saturated_,
++            std::vector<Event>(events_.begin(),events_.begin()+count_)};
++  }
++ private:
++  static uint64_t Hash(std::string_view name){
++    uint64_t h=14695981039346656037ull;
++    for(unsigned char c:name){h^=c;h*=1099511628211ull;}
++    return h?h:1;
++  }
++  void SaturateIfFull(){
++    if(count_==kCapacity){
++      saturated_=true;
++      active_.store(0,std::memory_order_release);
++    }
++  }
++  void Drop(uint64_t generation) {
++    // A contention count at the start/stop boundary is best effort.
++    if(active_.load(std::memory_order_relaxed)==generation)dropped_.fetch_add(1,std::memory_order_relaxed);
++  }
++  std::mutex mutex_;
++  std::atomic<uint64_t> active_{0},deadline_{0},dropped_{0},filter_hash_{0};
++  bool capturing_=false,saturated_=false;
++  uint64_t generation_=0,started_=0,sequence_=0;
++  std::string filter_;
++  size_t count_=0;
++  std::array<Event,kCapacity> events_{};
++};
++inline AgentExportTrace agent_export_trace;
++}

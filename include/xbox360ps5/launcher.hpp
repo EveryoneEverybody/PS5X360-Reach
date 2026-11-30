@@ -182,6 +182,7 @@ class Launcher {
   void Scan();
   // Every game found, ordered by path (a stable order for unattended runs).
   std::vector<std::filesystem::path> GamePaths() const;
+  const std::vector<GameEntry>& GameEntries() const { return games_; }
   void Press(Key key);
   void SetPadConnected(bool connected) { pad_connected_ = connected; }
   void Draw(ImGuiIO& io);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "xbox360ps5/socket_send.hpp"
+#include "xbox360ps5/agent_control.hpp"
 #include "xbox360ps5/application_identity.hpp"
 #include "xbox360ps5/web_settings.hpp"
 #include "xbox360ps5/motion_input.hpp"
@@ -30,6 +31,7 @@ fs::path log_folder;
 std::string key, address;
 int listener = -1;
 unsigned short port = 0;
+bool legacy_enabled = true;
 
 // The page. It draws everything from /api/state, so its words come from the
 // title in the interface's language.
@@ -359,6 +361,37 @@ void Answer(int client) {
   const std::string method = request.substr(0, space);
   std::string target = request.substr(space + 1, space2 - space - 1), query;
   if (const size_t mark = target.find('?'); mark != std::string::npos) { query = target.substr(mark + 1); target.resize(mark); }
+  if (target.rfind("/api/agent/",0)==0) {
+    // This separate credential is never accepted in a query or logged.
+    if (!agent::bus.Authorized(Header(request.substr(0,head_end), "X-Agent-Key"))) {
+      Send(client,"403 Forbidden","application/json","{\"error\":\"agent authentication\"}"); return;
+    }
+    const auto reply=[&](const agent::Response& r) {
+      const char* status=r.status==200?"200 OK":r.status==202?"202 Accepted":
+        r.status==400?"400 Bad Request":r.status==404?"404 Not Found":"409 Conflict";
+      Send(client,status,"application/json",r.json);
+    };
+    if (target=="/api/agent/state" && method=="GET") {
+      Send(client,"200 OK","application/json",agent::bus.State());
+    } else if (target=="/api/agent/request" && method=="POST") {
+      uint32_t declared=0;
+      const auto headers=request.substr(0,head_end);
+      if (!agent::Number(Header(headers,"Content-Length"),declared) ||
+          declared!=body.size() || declared>1024 ||
+          !Header(headers,"Transfer-Encoding").empty()) {
+        Send(client,"400 Bad Request","application/json","{\"error\":\"request framing\"}");return;
+      }
+      reply(agent::bus.Submit(body));
+    } else if (target=="/api/agent/receipt" && method=="GET") {
+      reply(agent::bus.Receipt(Parameter(query,"id")));
+    } else if (target=="/api/agent/artifact" && method=="GET") {
+      auto item=agent::bus.GetArtifact(Parameter(query,"id"));
+      if (!item.bytes) Send(client,"404 Not Found","application/json","{\"error\":\"artifact unavailable\"}");
+      else Send(client,"200 OK",item.type.c_str(),*item.bytes);
+    } else Send(client,"404 Not Found","application/json","{\"error\":\"unknown agent route\"}");
+    return;
+  }
+  if (!legacy_enabled) { Send(client,"404 Not Found","text/plain","not found");return; }
   if (target == "/" && method == "GET") { Send(client, "200 OK", "text/html; charset=utf-8", kPage); return; }
   if (target == "/favicon.ico") { Send(client, "404 Not Found", "text/plain", ""); return; }
   // Everything else needs the key shown on the television.
@@ -487,9 +520,22 @@ std::string JsonText(const std::string& text) {
   }
   return out + "\"";
 }
-bool StartWebSettings(const fs::path& logs) {
+bool StartWebSettings(const fs::path& logs,const std::string& agent_token,bool legacy) {
   if (listener >= 0) return true;
   log_folder = logs;
+  legacy_enabled=legacy;
+  std::random_device random;
+  if(legacy) {
+    char text[8];
+    std::snprintf(text, sizeof(text), "%06x", unsigned(random()) & 0xFFFFFFu);
+    key=text;
+  }
+  if(!agent_token.empty()){
+    std::string session;
+    for(int i=0;i<4;++i)session+=agent::Hex(uint32_t(random()),8);
+    if(!agent::bus.Configure(agent_token,session))return false;
+  }
+  if(!legacy && agent_token.empty())return false;
   listener = socket(AF_INET, SOCK_STREAM, 0);
   if (listener < 0) return false;
   const int yes = 1;
@@ -509,15 +555,11 @@ bool StartWebSettings(const fs::path& logs) {
     return false;
   }
   pthread_detach(thread);
-  std::random_device random;
-  char text[8];
-  std::snprintf(text, sizeof(text), "%06x", unsigned(random()) & 0xFFFFFFu);
-  key = text;
   address = LocalAddress();
   return true;
 }
 std::string WebSettingsPlainAddress() {
-  if (listener < 0) return {};
+  if (listener < 0 || !legacy_enabled) return {};
   if (address.empty()) address = LocalAddress();  // The network may have come up since.
   return address.empty() ? std::string() : "http://" + address + ":" + std::to_string(port) + "/";
 }
@@ -525,7 +567,7 @@ std::string WebSettingsAddress() {
   const std::string plain = WebSettingsPlainAddress();
   return plain.empty() ? plain : plain + "?k=" + key;
 }
-std::string WebSettingsKey() { return listener < 0 ? std::string() : key; }
+std::string WebSettingsKey() { return listener < 0 || !legacy_enabled ? std::string() : key; }
 void PublishWebState(std::string json) {
   std::lock_guard<std::mutex> lock(mutex);
   state = std::move(json);

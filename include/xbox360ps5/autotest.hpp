@@ -21,6 +21,7 @@ struct AutoTest {
   // START, then A two seconds later, every four seconds.
   uint32_t Buttons(double elapsed_seconds) const;
   // A screenshot as one log line: "[X360] SHOT <index> <tag> <base64 png>".
+  static bool EncodeShot(const xe::ui::RawImage& image, std::string& png);
   static void SendShot(const xe::ui::RawImage& image, int index, const std::string& tag);
 };
 }

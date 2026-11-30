@@ -20,7 +20,8 @@ struct WebChange {
 };
 // Starts the server on the first free port from 8360 on. `logs`: the folder
 // whose .log and .txt files the page lists and serves.
-bool StartWebSettings(const std::filesystem::path& logs);
+bool StartWebSettings(const std::filesystem::path& logs,
+                      const std::string& agent_token = {}, bool legacy = true);
 // "http://<this console>:<port>/?k=<key>", or empty when it is not running.
 std::string WebSettingsAddress();
 // The same without the key, and the key by itself, for showing on screen.

@@ -28,6 +28,7 @@
 #include "xbox360ps5/achievement_hook.hpp"
 #include "xbox360ps5/notify.hpp"
 #include "xbox360ps5/web_settings.hpp"
+#include "xbox360ps5/agent_runtime.hpp"
 #include "xbox360ps5/save_storage.hpp"
 #include "xbox360ps5/game_patches.hpp"
 #include "xbox360ps5/patch_runtime.hpp"
@@ -901,8 +902,20 @@ int main(int argc, char** argv) {
   XELOGW("Logging: {} (level {}), platform stdout disabled", settings.detailed_logs ? "detailed" : "normal", cvars::log_level);
   // The settings page for a phone on the same network. Its key is shown on
   // screen only: it does not go to the logs, which are shared.
-  if (global.web_page && log_ready)
-    XELOGW("Web settings: {}", xbox360ps5::StartWebSettings(log_root) ? "page server started" : "the page server could not start");
+  std::string agent_token;
+#if defined(XBOX360PS5_REACH_TEST_TITLE)
+  agent_token=xbox360ps5::agent::ReadToken(XBOX360PS5_INSTALL_ROOT "/assets/agent.key");
+#endif
+  bool agent_enabled=false;
+  xbox360ps5::agent::Runtime agent_runtime;
+  if ((global.web_page || !agent_token.empty()) && log_ready) {
+    const bool started_web=xbox360ps5::StartWebSettings(log_root,agent_token,global.web_page!=0);
+    agent_enabled=started_web&&!agent_token.empty();
+    XELOGW("Web settings: {}; agent diagnostics: {}",started_web?"server started":"server unavailable",
+           agent_enabled?"enabled":"disabled");
+  }
+  if(agent_enabled)agent_runtime.Boot("boot");
+  agent_token.clear();
   if (log_ready && log_root == storage / "LOGS")
     XELOGW("Installation folder is not writable; desktop log downloader exports sessions to " XBOX360PS5_INSTALL_ROOT "/logs");
   std::filesystem::path game;
@@ -1307,6 +1320,7 @@ int main(int argc, char** argv) {
           uint32_t held = ~0u;  // Buttons already down when the screen opens do not count.
           auto repeat_at = std::chrono::steady_clock::now();
           while (!launcher.TakeLaunch(chosen) && !context.HasQuitFromUIThread()) {
+            if (agent_enabled && agent_runtime.LauncherTick(launcher,chosen)) break;
             if (launcher.TakeRestart()) { restart = true; break; }
             const auto sample = pad.Read();
             poll_extra_players();
@@ -1360,6 +1374,7 @@ int main(int argc, char** argv) {
           // Some are only read as the emulator starts: start again, straight into this game.
           XELOGW("Settings: {} has start options of its own; restarting into it", chosen.name);
           std::ofstream(storage / "launch-once.txt", std::ios::trunc) << game.string() << "\n" << settings_title << "\n";
+          if(agent_enabled)agent_runtime.LaunchHandoff("restart handoff; verify new session");
           restart = true;
           break;
         }
@@ -1380,6 +1395,7 @@ int main(int argc, char** argv) {
         const std::string launch_stage = "BOOT game " + chosen.name + " source " + game.string();
         Stage(launch_stage.c_str());
         Stage("BOOT launch");
+        if(agent_enabled)agent_runtime.Launching(chosen.name);
         XELOGI("GAME FILE {}", game.string());
         window.TakeIcon();
         // Kept with a later launch request, so the restart finds the game again.
@@ -1400,10 +1416,12 @@ int main(int argc, char** argv) {
           // The reason is kept for the library to show.
           XELOGE("Launch of {} failed with an exception: {}", game.string(), error.what());
           Stage("BOOT launch threw; restarting");
+          if(agent_enabled)agent_runtime.LaunchHandoff("guest launch exception");
           std::ofstream(storage / "notice.txt", std::ios::trunc) << chosen.name << ": " << error.what() << "\n";
           restart = true;
           break;
         }
+        if(agent_enabled)agent_runtime.LaunchResult(emulator,status);
         XELOGI("GAME LAUNCH {:08X}", status);
         XELOGW("Game: '{}' title {:08X}, launch status {:08X}", emulator.title_name(), emulator.title_id(), status);
         XELOGW("Graphics: emulated VSync {}", xbox360ps5::EffectiveVsync(settings.vsync) ? "on" : "off");
@@ -1478,6 +1496,7 @@ int main(int argc, char** argv) {
         float fps_sum = 0.0f, fps_low = 1e9f, swaps_sum = 0.0f;
         const auto game_started = std::chrono::steady_clock::now();
         double next_shot = 5;
+        const auto agent_log_name=game_log->session.Path().filename().string();
         while (!context.HasQuitFromUIThread()) {
           auto sample = pad.Read();
           poll_extra_players();
@@ -1594,6 +1613,7 @@ int main(int argc, char** argv) {
           if (apply_web(true) || ++web_tick % 600 == 0) publish_web(settings_title, game_name);
           xbox360ps5::motion::SetEnabled(settings.motion_phone != 0);
           input->Submit(sample);
+          if(agent_enabled)agent_runtime.GameTick(emulator,input,guide.open||swallow,autotest.active,fps,agent_log_name);
           window.SubmitUiPad(sample);
           context.Tick(); window.Paint();
           // A measurement asked for in the guide starts once the game is back in play.
@@ -1716,6 +1736,7 @@ int main(int argc, char** argv) {
             }
           }
         }
+        if(agent_enabled)agent_runtime.Close(input);
         if (quit) {
           // "Fechar o emulador": the system ends the title.
           XELOGW("Menu: closing the title");

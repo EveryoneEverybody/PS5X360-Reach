@@ -35,6 +35,45 @@ DualSenseInput::DualSenseInput(Rumble rumble, uint32_t user) : InputDriver(nullp
 X_STATUS DualSenseInput::Setup() { return X_STATUS_SUCCESS; }
 void DualSenseInput::Submit(const PadSample& sample) {
   std::lock_guard<std::mutex> lock(mutex_);
+  physical_=sample;
+  if(pulse_buttons_||neutral_until_!=std::chrono::steady_clock::time_point{})RefreshAgentLocked();
+  else ApplyLocked(sample);
+}
+bool DualSenseInput::BeginAgentPulse(uint32_t buttons,unsigned ms) {
+  if(!buttons||(buttons&~0xFCFEu)||ms<50||ms>1000)return false;
+  std::lock_guard<std::mutex> lock(mutex_);
+  const auto now=std::chrono::steady_clock::now();
+  if(pulse_buttons_&&now<pulse_until_)return false;
+  const auto moved=[](uint8_t v){return v<108||v>148;};
+  if(physical_.connected&&(physical_.buttons||physical_.l2>20||physical_.r2>20||
+      moved(physical_.lx)||moved(physical_.ly)||moved(physical_.rx)||moved(physical_.ry)))return false;
+  pulse_buttons_=buttons;
+  pulse_until_=now+std::chrono::milliseconds(ms);
+  neutral_until_=pulse_until_+std::chrono::seconds(2);
+  RefreshAgentLocked();
+  return true;
+}
+void DualSenseInput::CancelAgentPulse() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if(!pulse_buttons_&&neutral_until_==std::chrono::steady_clock::time_point{})return;
+  pulse_buttons_=0;neutral_until_={};ApplyLocked(physical_);
+}
+void DualSenseInput::RefreshAgentLocked(){
+  const auto now=std::chrono::steady_clock::now();
+  const auto moved=[](uint8_t v){return v<108||v>148;};
+  if(physical_.connected&&(physical_.buttons||physical_.l2>20||physical_.r2>20||
+      moved(physical_.lx)||moved(physical_.ly)||moved(physical_.rx)||moved(physical_.ry))){
+    pulse_buttons_=0;neutral_until_={};
+  }
+  if(now>=pulse_until_)pulse_buttons_=0;
+  if(now>=neutral_until_)neutral_until_={};
+  auto sample=physical_;
+  if(pulse_buttons_||neutral_until_!=std::chrono::steady_clock::time_point{}){
+    sample.connected=true;sample.buttons|=pulse_buttons_;
+  }
+  ApplyLocked(sample);
+}
+void DualSenseInput::ApplyLocked(const PadSample& sample) {
   X_INPUT_GAMEPAD next{};
   if (sample.connected) {
     uint16_t held = 0;
@@ -64,6 +103,7 @@ void DualSenseInput::Submit(const PadSample& sample) {
 X_RESULT DualSenseInput::GetState(uint32_t user, X_INPUT_STATE* out) {
   if (!out) return X_ERROR_BAD_ARGUMENTS;
   std::lock_guard<std::mutex> lock(mutex_);
+  if(pulse_buttons_||neutral_until_!=std::chrono::steady_clock::time_point{})RefreshAgentLocked();
   if (user != user_ || !connected_) return X_ERROR_DEVICE_NOT_CONNECTED;
   *out = state_;
 #if !XBOX360PS5_CANARY  // Canary has no window focus gate for input drivers.
@@ -74,6 +114,7 @@ X_RESULT DualSenseInput::GetState(uint32_t user, X_INPUT_STATE* out) {
 X_RESULT DualSenseInput::GetCapabilities(uint32_t user, uint32_t flags, X_INPUT_CAPABILITIES* out) {
   if (!out || (flags & ~uint32_t(X_INPUT_FLAG_GAMEPAD))) return X_ERROR_BAD_ARGUMENTS;
   std::lock_guard<std::mutex> lock(mutex_);
+  if(pulse_buttons_||neutral_until_!=std::chrono::steady_clock::time_point{})RefreshAgentLocked();
   if (user != user_ || !connected_) return X_ERROR_DEVICE_NOT_CONNECTED;
   *out = {};
   out->type = 1; out->sub_type = 1;
@@ -95,6 +136,7 @@ X_RESULT DualSenseInput::SetState(uint32_t user, X_INPUT_VIBRATION* vibration) {
 X_RESULT DualSenseInput::GetKeystroke(uint32_t user, uint32_t, X_INPUT_KEYSTROKE* out) {
   if (!out) return X_ERROR_BAD_ARGUMENTS;
   std::lock_guard<std::mutex> lock(mutex_);
+  if(pulse_buttons_||neutral_until_!=std::chrono::steady_clock::time_point{})RefreshAgentLocked();
   if ((user != user_ && user != 255) || !connected_) return X_ERROR_DEVICE_NOT_CONNECTED;
 #if XBOX360PS5_CANARY
   if (keys_.empty()) return X_ERROR_EMPTY;

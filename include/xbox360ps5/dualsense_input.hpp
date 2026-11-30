@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "xenia/hid/input_driver.h"
+#include <chrono>
 #include <deque>
 #include <mutex>
 namespace xbox360ps5 {
@@ -15,6 +16,10 @@ class DualSenseInput final : public xe::hid::InputDriver {
   using Rumble = std::function<bool(uint16_t, uint16_t)>;
   explicit DualSenseInput(Rumble rumble = {}, uint32_t user = 0);
   void Submit(const PadSample& sample);
+  // Finite digital pulses: physical input wins, deadline also checked by
+  // guest GetState/GetKeystroke even when the frontend is blocked.
+  bool BeginAgentPulse(uint32_t buttons,unsigned milliseconds);
+  void CancelAgentPulse();
   xe::X_STATUS Setup() override;
   xe::X_RESULT GetCapabilities(uint32_t, uint32_t, xe::hid::X_INPUT_CAPABILITIES*) override;
   xe::X_RESULT GetState(uint32_t, xe::hid::X_INPUT_STATE*) override;
@@ -24,6 +29,11 @@ class DualSenseInput final : public xe::hid::InputDriver {
   xe::hid::InputType GetInputType() const override { return xe::hid::InputType::Controller; }
 #endif
  private:
+  void ApplyLocked(const PadSample& sample);
+  void RefreshAgentLocked();
+  PadSample physical_;
+  uint32_t pulse_buttons_=0;
+  std::chrono::steady_clock::time_point pulse_until_{},neutral_until_{};
   uint32_t user_ = 0;
   std::mutex mutex_;
   bool connected_ = false;
