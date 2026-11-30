@@ -34,6 +34,9 @@ endif()
 
 add_subdirectory("${XENIA_CANARY}" core EXCLUDE_FROM_ALL)
 target_include_directories(xenia-kernel PRIVATE "${XBOX360PS5_ROOT}/include")
+# Only the kernel file translation unit needs this trace definition.
+set_property(SOURCE "${XENIA_CANARY}/src/xenia/kernel/xfile.cc"
+  TARGET_DIRECTORY xenia-kernel APPEND PROPERTY COMPILE_DEFINITIONS XBOX360PS5_PERF_TRACE=1)
 foreach(perf_target xenia-gpu-vulkan xenia-vfs)
   target_include_directories(${perf_target} PRIVATE "${XBOX360PS5_ROOT}/include")
   target_compile_definitions(${perf_target} PRIVATE XBOX360PS5_PERF_TRACE=1)

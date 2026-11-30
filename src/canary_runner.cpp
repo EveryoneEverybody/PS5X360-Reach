@@ -21,6 +21,7 @@
 #include "xbox360ps5/perf_report.hpp"
 #include "xbox360ps5/shader_storage_check.hpp"
 #include "xbox360ps5/heap_range_check.hpp"
+#include "xbox360ps5/streaming_io_check.hpp"
 #include "xenia/base/cvar.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
@@ -153,6 +154,12 @@ int main(int argc, char** argv) {
   std::printf("RUNNER SETUP %08x\n", unsigned(status));
   if (status) return 1;
   if (!xbox360ps5::MountUtilityCache(*emulator.file_system(), root)) return 7;
+  if (std::getenv("XBOX360PS5_CHECK_STREAMING_IO")) {
+    const int result=xbox360ps5::CheckStreamingIo(emulator,root);
+    xe::FlushLog();
+    std::fflush(stdout);
+    std::_Exit(result);
+  }
   // Games give the controller to a signed-in profile: make one the first time.
   auto profiles = emulator.kernel_state()->xam_state()->profile_manager();
   if (std::getenv("XBOX360PS5_CHECK_NESTED_SUSPEND")) {

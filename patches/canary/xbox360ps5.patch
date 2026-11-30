@@ -72,7 +72,7 @@ index cbe0fff85..31609edcd 100644
  
  uint64_t Clock::host_tick_count_platform() {
 diff --git a/src/xenia/base/filesystem_posix.cc b/src/xenia/base/filesystem_posix.cc
-index 43013c391..97713afe8 100644
+index 43013c391..2a323fd9d 100644
 --- a/src/xenia/base/filesystem_posix.cc
 +++ b/src/xenia/base/filesystem_posix.cc
 @@ -59,6 +59,9 @@ std::filesystem::path GetExecutablePath() {
@@ -96,6 +96,55 @@ index 43013c391..97713afe8 100644
    // get preferred data home
    char* home = std::getenv("XDG_DATA_HOME");
    if (home) {
+@@ -191,37 +198,17 @@ class PosixFileHandle : public FileHandle {
+ 
+ std::unique_ptr<FileHandle> FileHandle::OpenExisting(
+     const std::filesystem::path& path, uint32_t desired_access) {
+-  int open_access = 0;
+-  if (desired_access & FileAccess::kGenericRead) {
+-    open_access |= O_RDONLY;
+-  }
+-  if (desired_access & FileAccess::kGenericWrite) {
+-    open_access |= O_WRONLY;
+-  }
+-  if (desired_access & FileAccess::kGenericExecute) {
+-    // Unsupported
+-  }
+-  if (desired_access & FileAccess::kFileReadData) {
+-    open_access |= O_RDONLY;
+-  }
+-  // Append counts as a write right: an append-only handle still has to be
+-  // opened writable, or every write to it fails.
+-  if (desired_access &
+-      (FileAccess::kFileWriteData | FileAccess::kFileAppendData)) {
+-    open_access |= O_WRONLY;
+-  }
+-  if (desired_access & FileAccess::kGenericRead &&
+-      desired_access & FileAccess::kGenericWrite) {
+-    open_access = O_RDWR;
+-  }
+-  if (desired_access & FileAccess::kFileReadData &&
+-      desired_access &
+-          (FileAccess::kFileWriteData | FileAccess::kFileAppendData)) {
+-    open_access = O_RDWR;
+-  }
+-  if (desired_access & FileAccess::kGenericAll) {
+-    open_access = O_RDWR;
+-  }
++  // POSIX access modes are mutually exclusive (O_RDONLY is zero).
++  // Interpret the logical rights before selecting the native access mode,
++  // including mixed generic and specific rights.
++  const bool can_read = (desired_access &
++      (FileAccess::kGenericRead | FileAccess::kFileReadData |
++       FileAccess::kGenericAll)) != 0;
++  const bool can_write = (desired_access &
++      (FileAccess::kGenericWrite | FileAccess::kFileWriteData |
++       FileAccess::kFileAppendData | FileAccess::kGenericAll)) != 0;
++  int open_access = can_read && can_write ? O_RDWR :
++                    can_write ? O_WRONLY : O_RDONLY;
+   // O_APPEND only when append is the sole write right, matching Win32 where
+   // FILE_APPEND_DATA without FILE_WRITE_DATA is what makes a handle
+   // append-only. Linux pwrite(2) ignores the offset on an O_APPEND
 diff --git a/src/xenia/base/logging.cc b/src/xenia/base/logging.cc
 index d2dc834d4..01a2864b0 100644
 --- a/src/xenia/base/logging.cc
@@ -9173,3 +9222,136 @@ index 000000000..78d10a424
 +};
 +
 +}  // namespace xe::gpu::vulkan
+diff --git a/src/xenia/kernel/xfile.cc b/src/xenia/kernel/xfile.cc
+index 442750cfe..eb5c3da00 100644
+--- a/src/xenia/kernel/xfile.cc
++++ b/src/xenia/kernel/xfile.cc
+@@ -8,6 +8,9 @@
+  */
+ 
+ #include "xenia/kernel/xfile.h"
++#if defined(XBOX360PS5_PERF_TRACE)
++#include "xbox360ps5/kernel_io_trace.hpp"
++#endif
+ #include "xenia/vfs/virtual_file_system.h"
+ 
+ #include "xenia/base/byte_stream.h"
+@@ -102,9 +105,19 @@ X_STATUS XFile::QueryDirectory(X_FILE_DIRECTORY_INFORMATION* out_info,
+ X_STATUS XFile::Read(uint32_t buffer_guest_address, uint32_t buffer_length,
+                      uint64_t byte_offset, uint32_t* out_bytes_read,
+                      uint32_t apc_context, bool notify_completion) {
++#if defined(XBOX360PS5_PERF_TRACE)
++  xbox360ps5::perf::KernelMapIoScope timing(
++      xbox360ps5::perf::MapOperation::read, is_synchronous_, name());
++  uint32_t local_bytes_read = 0;
++  if (!out_bytes_read) out_bytes_read = &local_bytes_read;
++#endif
+   std::lock_guard<std::mutex> lock(file_lock_);
+-  return ReadInternal(buffer_guest_address, buffer_length, byte_offset,
+-                      out_bytes_read, apc_context, notify_completion);
++  const auto result = ReadInternal(buffer_guest_address, buffer_length, byte_offset,
++                                   out_bytes_read, apc_context, notify_completion);
++#if defined(XBOX360PS5_PERF_TRACE)
++  timing.Finish(*out_bytes_read, XSUCCEEDED(result));
++#endif
++  return result;
+ }
+ 
+ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address,
+@@ -173,10 +186,8 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address,
+                   buffer_guest_address, buffer_length, true, true);
+             }
+ 
+-            if (byte_offset) {
+-              position_ = byte_offset;
+-            }
+-            position_ += bytes_read;
++            // Zero is an explicit offset, not the current-position sentinel.
++            position_ = byte_offset + bytes_read;
+           }
+         }
+       }
+@@ -204,6 +215,10 @@ X_STATUS XFile::ReadInternal(uint32_t buffer_guest_address,
+ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length,
+                             uint64_t byte_offset, uint32_t* out_bytes_read,
+                             uint32_t apc_context) {
++#if defined(XBOX360PS5_PERF_TRACE)
++  xbox360ps5::perf::KernelMapIoScope timing(
++      xbox360ps5::perf::MapOperation::scatter, is_synchronous_, name());
++#endif
+   std::lock_guard<std::mutex> lock(file_lock_);
+   X_STATUS result = X_STATUS_SUCCESS;
+ 
+@@ -229,10 +244,10 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length,
+     uint32_t bytes_read = 0;
+     result =
+         ReadInternal(read_buffer, read_length,
+-                     byte_offset ? ((byte_offset != -1 && byte_offset != -2)
+-                                        ? byte_offset + read_total
+-                                        : byte_offset)
+-                                 : -1,
++                     (byte_offset != uint64_t(-1) &&
++                      byte_offset != uint64_t(-2))
++                         ? byte_offset + read_total
++                         : byte_offset,
+                      &bytes_read, apc_context, false);
+ 
+     if (result != X_STATUS_SUCCESS) {
+@@ -240,6 +255,9 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length,
+     }
+ 
+     read_total += bytes_read;
++    // A short successful transfer is the end of this scatter request.
++    // Do not consume additional segment slots or shift data into later pages.
++    if (bytes_read < read_length) break;
+     read_remain -= read_length;
+   }
+ 
+@@ -255,6 +273,9 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length,
+   NotifyIOCompletionPorts(notify);
+ 
+   async_event_->Set();
++#if defined(XBOX360PS5_PERF_TRACE)
++  timing.Finish(read_total, XSUCCEEDED(result));
++#endif
+ 
+   return result;
+ }
+@@ -262,6 +283,10 @@ X_STATUS XFile::ReadScatter(uint32_t segments_guest_address, uint32_t length,
+ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length,
+                       uint64_t byte_offset, uint32_t* out_bytes_written,
+                       uint32_t apc_context) {
++#if defined(XBOX360PS5_PERF_TRACE)
++  xbox360ps5::perf::KernelMapIoScope timing(
++      xbox360ps5::perf::MapOperation::write, is_synchronous_, name());
++#endif
+   std::lock_guard<std::mutex> lock(file_lock_);
+   if (byte_offset == uint64_t(-1)) {
+     // Write from current position.
+@@ -274,7 +299,15 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length,
+                          buffer_length),
+       size_t(byte_offset), &bytes_written);
+   if (XSUCCEEDED(result)) {
+-    position_ += bytes_written;
++    // Preserve the append-only bookkeeping contract: its physical offset is
++    // selected by the filesystem, not the supplied positioned-write offset.
++    const auto access = file_->file_access();
++    const bool append_only =
++        (access & xe::filesystem::FileAccess::kFileAppendData) &&
++        !(access & (xe::filesystem::FileAccess::kGenericWrite |
++                    xe::filesystem::FileAccess::kFileWriteData |
++                    xe::filesystem::FileAccess::kGenericAll));
++    position_ = (append_only ? position_ : byte_offset) + bytes_written;
+   }
+ 
+   XIOCompletion::IONotification notify;
+@@ -289,6 +322,9 @@ X_STATUS XFile::Write(uint32_t buffer_guest_address, uint32_t buffer_length,
+   }
+ 
+   async_event_->Set();
++#if defined(XBOX360PS5_PERF_TRACE)
++  timing.Finish(bytes_written, XSUCCEEDED(result));
++#endif
+   return result;
+ }
+ 
